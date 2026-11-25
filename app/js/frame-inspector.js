@@ -1,4 +1,5 @@
 /** Offline, read-only DCL transcript inspection. No transport or vehicle I/O. */
+import { formatEcuStatusPanel } from "./cart-status.js";
 import { dclVParityByte, parseFields, parseLine } from "./protocol.js";
 
 const UINT32 = 0x100000000;
@@ -837,7 +838,8 @@ export function renderFrameInspectorCards(frames, containerElement, options = {}
     const witnesses = (frame.txWitnesses || []).map((witness) => `<li><strong>TX ${escapeHtml(witness.expected)}</strong><span> ${witness.verified ? "TX_WITNESS" : "UNRESOLVED"} · slot ${escapeHtml(witness.slot)}</span></li>`).join("");
     return `<details class="frame-inspector-card" data-frame-index="${frameIndexLabel(frame, startIndex + visibleIndex)}" style="min-width:0;border:1px solid #ccd3dc;border-radius:8px;padding:8px"><summary style="overflow-wrap:anywhere;cursor:pointer">${summary}</summary><ul style="margin:8px 0 0;padding-left:20px;overflow-wrap:anywhere">${details}${witnesses}</ul></details>`;
   }).join("")}</div>`;
-  const html = `${pageControls}${cards}`;
+  const statusPanel = formatEcuStatusPanel(allFrames);
+  const html = `${statusPanel}${pageControls}${cards}`;
   containerElement._frameInspectorFrames = allFrames;
   containerElement._frameInspectorPage = page;
   containerElement._frameInspectorPageSize = pageSize;

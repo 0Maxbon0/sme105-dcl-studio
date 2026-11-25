@@ -1,0 +1,92 @@
+{
+  "note": "Shared CART IW1 status vectors. Bytes are the on-wire pair. LHBH1 assembles frame B/9/7 as the high byte.",
+  "flagInit": 48159,
+  "blocks": [
+    {
+      "name": "code-read-status",
+      "frames": [
+        {"frameId": 4, "t_us": 40000, "words": [{"slot": 0, "firstByte": 0, "secondByte": 228}, {"slot": 1, "slotName": "IW1", "firstByte": 38, "secondByte": 224}]},
+        {"frameId": 5, "t_us": 82500, "words": [{"slot": 0, "firstByte": 0, "secondByte": 95}, {"slot": 1, "firstByte": 255, "secondByte": 160}]},
+        {"frameId": 6, "t_us": 125000, "words": [{"slot": 0, "firstByte": 0, "secondByte": 166}, {"slot": 1, "firstByte": 31, "secondByte": 64}]},
+        {"frameId": 7, "t_us": 167500, "words": [{"slot": 0, "firstByte": 0, "secondByte": 173}, {"slot": 1, "firstByte": 252, "secondByte": 144}]},
+        {"frameId": 8, "t_us": 210000, "words": [{"slot": 0, "firstByte": 0, "secondByte": 162}, {"slot": 1, "firstByte": 0, "secondByte": 160}]},
+        {"frameId": 9, "t_us": 252500, "words": [{"slot": 0, "firstByte": 0, "secondByte": 169}, {"slot": 1, "firstByte": 0, "secondByte": 160}]},
+        {"frameId": 10, "t_us": 295000, "words": [{"slot": 0, "firstByte": 0, "secondByte": 170}, {"slot": 1, "firstByte": 173, "secondByte": 208}]},
+        {"frameId": 11, "t_us": 337500, "words": [{"slot": 0, "firstByte": 0, "secondByte": 171}, {"slot": 1, "firstByte": 56, "secondByte": 16}]}
+      ],
+      "expect": {
+        "currentMode": 38,
+        "nextMode": 255,
+        "dclFlags": 64543,
+        "dclFlagsSwapped": 8188,
+        "selfTestComplete": true,
+        "selfTestCompleteSwapped": false,
+        "dmrBase": 0,
+        "dmrBaseSwapped": 0,
+        "dmrAmbiguous": false,
+        "romId": 14509,
+        "romIdSwapped": 44344,
+        "romAmbiguous": true,
+        "parityValidStatusWords": 8,
+        "parityInvalidStatusWords": 0,
+        "currentHex": "26E0",
+        "flagsMatchInit": false
+      }
+    },
+    {
+      "name": "power-up-flags",
+      "frames": [
+        {"frameId": 6, "t_us": 1, "words": [{"slot": 0, "firstByte": 0, "secondByte": 166}, {"slot": 1, "firstByte": 31, "secondByte": 64}]},
+        {"frameId": 7, "t_us": 2, "words": [{"slot": 0, "firstByte": 0, "secondByte": 173}, {"slot": 1, "firstByte": 188, "secondByte": 208}]}
+      ],
+      "expect": {
+        "currentMode": null,
+        "dclFlags": 48159,
+        "selfTestComplete": false,
+        "flagsMatchInit": true,
+        "parityValidStatusWords": 2,
+        "romId": null
+      }
+    },
+    {
+      "name": "bad-parity-discarded",
+      "frames": [
+        {"frameId": 4, "t_us": 1, "words": [{"slot": 0, "firstByte": 0, "secondByte": 228}, {"slot": 1, "firstByte": 38, "secondByte": 225}]},
+        {"frameId": 5, "t_us": 2, "words": [{"slot": 0, "firstByte": 0, "secondByte": 95}, {"slot": 1, "firstByte": 37, "secondByte": 208}]}
+      ],
+      "expect": {
+        "currentMode": null,
+        "nextMode": 37,
+        "parityValidStatusWords": 1,
+        "parityInvalidStatusWords": 1,
+        "currentHex": "26E1"
+      }
+    },
+    {
+      "name": "upper-nibble-kept",
+      "frames": [
+        {"frameId": 4, "t_us": 1, "words": [{"slot": 0, "firstByte": 0, "secondByte": 228}, {"slot": 1, "firstByte": 38, "secondByte": 134}]}
+      ],
+      "expect": {
+        "currentMode": 38,
+        "data12": 1574,
+        "upperNibble": 6,
+        "parityValidStatusWords": 1
+      }
+    },
+    {
+      "name": "timed-slot-2",
+      "frames": [
+        {"frameId": 4, "t_us": 5000, "words": [
+          {"slot": 1, "firstByte": 0, "secondByte": 228},
+          {"slot": 2, "firstByte": 38, "secondByte": 224}
+        ]}
+      ],
+      "expect": {
+        "currentMode": 38,
+        "currentHex": "26E0",
+        "parityValidStatusWords": 1
+      }
+    }
+  ]
+}

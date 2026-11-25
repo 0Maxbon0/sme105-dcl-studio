@@ -66,6 +66,7 @@ const FILES = [
   "./js/exports.js",
   "./js/analysis-ui.js",
   "./js/frame-inspector.js",
+  "./js/cart-status.js",
   "./js/capture-comparison.js",
   "./js/codes-db.js",
   "./js/controller.js",
