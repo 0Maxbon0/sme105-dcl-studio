@@ -2,7 +2,9 @@
 
 Start here rather than reading the complete dated experiment history in
 alphabetical order. The project's **current local source** is Android
-`2.2.1` (build 31), ESP32 firmware v30; verify those versions in code
+`2.2.2` (build 32), ESP32 firmware v31. Hardware flash and app install are
+pending. The installed v2.2.1 / firmware v30 pair is historical. Verify the
+versions in code
 and read [release/validation limits](ENGINEERING_BRIEF.md).
 
 ## Start with these guides

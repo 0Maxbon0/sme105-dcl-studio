@@ -3,17 +3,14 @@
 **As of 2026-11-09** · Owner-maintained experimental tooling for the 1998 Ford Escort 1.6 Zetec-E EEC-IV SME105 (`97AB-12A650-KA`). The former Python localhost GUI is retired; Android native app + ESP32 direct SoftAP and the offline Python CLI are maintained.
 
 > **Historical physical deployment snapshot (9 November 2026).**
-> The newer **local source** is Android **v1.8.19 / build 21** with
-> ESP32 firmware **v29** as documented in the [main README](README.md)
-> and [engineering brief](docs/ENGINEERING_BRIEF.md). That newer source
-> is **not** proof of a newer APK being installed or a new vehicle test.
+> Current **local source** is Android **v2.2.2 / build 32** and ESP32 firmware **v31**, as documented in the [main README](README.md). Hardware flash and app install of that source are **pending**. The table below is the 9 November deployment, not the current source, and it is **not** proof of a newer APK being installed or a new vehicle test.
 
-## Currently deployed
+## Historical deployment (9 November 2026)
 
 | Element | Version / status |
 | --- | --- |
-| Android | **1.8.17**, versionCode 19, Samsung Galaxy A52s, updated in place |
-| ESP32 | **v29 Wi-Fi (`esp32dev`)**, app0 flashed and digest verified |
+| Android | **1.8.17**, versionCode 19, Samsung Galaxy A52s, updated in place (historical) |
+| ESP32 | **v29 Wi-Fi (`esp32dev`)**, app0 flashed and digest verified (historical) |
 | Wi-Fi | ESP32 WPA2 Hotspot `SME105-DIRECT-2BF8`; fixed `10.77.13.1:8765` with no router |
 | Authentication | One user-entered WPA2 password, internally derived TCP AUTH, native secure storage |
 | Bridge safe state | USB `stage=0`, `DE=LOW`, `auto_tx=0`, `fault=0` immediately after deployment and rekey |

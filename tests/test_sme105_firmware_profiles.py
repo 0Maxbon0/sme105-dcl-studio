@@ -161,9 +161,22 @@ class FirmwareProfileTests(unittest.TestCase):
         self.assertIn("!isRepeating(kVariantMemSingle)", SOURCE)
 
     def test_mem_off0_is_explicitly_bench_tested_and_preserves_current_version(self) -> None:
-        self.assertIn("kUsbInstalledBuildVersion = 30", SOURCE)
+        self.assertIn("kUsbInstalledBuildVersion = 31", SOURCE)
         self.assertRegex(SOURCE, r"\bkVariantMemOff0\s*=\s*27\b")
         self.assertEqual(SOURCE.count("MEM_OFF0 adds offset 0 (bench-tested only)"), 2)
+
+    def test_listen_is_not_a_live_variant_and_faults_include_numeric_names(self) -> None:
+        self.assertRegex(SOURCE, r"\bkVariantListen\s*=\s*30\b")
+        self.assertIn("beginSession(CART_PASSIVE, kVariantListen)", SOURCE)
+        self.assertNotIn("beginSession(CART_PASSIVE, 2)", SOURCE)
+        self.assertIn("!isLiveVariant(kVariantListen)", SOURCE)
+        self.assertIn("emitFault(CART_INIT)", SOURCE)
+        self.assertIn("emitFault(HARDWARE_INIT, F(\"no_transmit=1\"))", SOURCE)
+        self.assertIn("name=OUTPUT_QUEUE_ALLOC no_transmit=1", SOURCE)
+        self.assertNotIn("FAULT reason=CART_INIT", SOURCE)
+        self.assertNotIn("FAULT reason=HARDWARE_INIT", SOURCE)
+        self.assertNotIn("FAULT reason=OUTPUT_QUEUE_ALLOC", SOURCE)
+        self.assertIn('out.print(F(" name="));', SOURCE)
 
 
 class MemMapSyntheticTests(unittest.TestCase):
@@ -343,7 +356,7 @@ class MemMapSyntheticTests(unittest.TestCase):
             r"constexpr uint32_t kUsbInstalledBuildVersion = (\d+)", SOURCE
         )
         self.assertIsNotNone(installed_version)
-        self.assertEqual(f"fw={installed_version.group(1)}", "fw=30")
+        self.assertEqual(f"fw={installed_version.group(1)}", "fw=31")
         self.assertIn("void IRAM_ATTR uart1ISR(void*)", SOURCE)
         self.assertTrue(
             '"RXB t_us=%lu seq_start=%lu data="' in SOURCE

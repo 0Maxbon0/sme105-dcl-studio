@@ -1119,7 +1119,7 @@ function candidateConfirmationText(candidate) {
     KOER_253E: "Runs a self-test with the engine running. Keep the car stationary, in neutral, parking brake applied, and hands clear of moving parts.",
     CHANGE_BAUD: "May change ECU DCL speed and desynchronize communication. No automatic baud recovery is provided.",
     DMRMAP_TX: "May replace or load an ECU memory-address map. The map and payload are unverified.",
-    PIDMAP_TX: "Loads a PID map and begins repeated live requests; the capture may continue until Stop or timeout.",
+    PIDMAP_TX: "Sends the one-shot 4196 PID-map load. The bridge captures about 5 seconds and does not start a live-data session.",
     STOP_PID_FLOW: "Sends a sequence-dependent control that may terminate an active PID stream.",
     MEMORY_READ: "Experimental memory read: the address map and 22D3 continuation parity are unresolved.",
     MEM_OFF0: "Experimental memory read includes offset zero, which may be reserved rather than RAM.",

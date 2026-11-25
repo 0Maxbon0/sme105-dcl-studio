@@ -123,7 +123,7 @@ constexpr uint32_t kOtaCurrentVersion = 1;
 // still be able to boot PENDING_VERIFY from an older accepted version and
 // prove their manifest before promoting ota_ver. On a VALID app with NO pending
 // ledger, a supervised physical USB flash may adopt this build baseline.
-constexpr uint32_t kUsbInstalledBuildVersion = 30;
+constexpr uint32_t kUsbInstalledBuildVersion = 31;
 // This field build permits active-master commands only after the required
 // per-boot TX2_BENCH passes and each fixed profile is explicitly armed.
 constexpr bool kActiveMasterQualified = true;
@@ -143,12 +143,15 @@ enum Fault : uint8_t { NO_FAULT, BAD_IDLE, HSK_TX, HSK_TIMEOUT, HSK_ACK,
                        CART_INIT, CART_ERR, CART_HEADER, CART_PHASE,
                        CART_CADENCE, CART_TIMER, PAD_MISMATCH, PAD_FRAMING,
                        DE_TIMEOUT, RX_OVERFLOW, HOST_STOP, CAPTURE_TIMEOUT,
-                       TRANSPORT_BACKPRESSURE, DE_MISSING, RX_SILENCE };
+                       TRANSPORT_BACKPRESSURE, DE_MISSING, RX_SILENCE,
+                       HARDWARE_INIT, OUTPUT_QUEUE_ALLOC };
 struct RxEvent { uint32_t at; uint8_t value; };
 struct HeaderByte { uint32_t at; uint8_t value; };
 struct CmdWord { uint8_t first; uint8_t second; };
-// Session kinds: 0/1 = DIAGMODE 26H (frame length 4/E), 2 = LISTEN,
-// 3 = OBSERVE, 4 = DIAGMODE 25H on-demand self test (LHBH1 13-22, length E),
+// Session kinds are the kVariant* ids below. kVariantLive is 2; LISTEN_9600
+// must not reuse it or reportEnd emits a false live PID-map event.
+// OBSERVE stays kind 3 (CART_PASSIVE, 2400-baud source frames).
+// 0/1 = DIAGMODE 26H (frame length 4/E),
 // 5 = DIAGMODE 80H go offline (LHBH1 13-26, qualifier 07FH = ~80H),
 // 6 = live data: DIAGMODE 41H (load PID map) then 21H (transmit PID values),
 //     frame length 6 as used by the flxkrmr and doncreat0r readers.
@@ -164,6 +167,7 @@ constexpr uint8_t kVariantChangeBaud = 22, kVariantDmrMapTx = 23;
 constexpr uint8_t kVariantStopPidFlow = 24, kVariantPidMapTx = 25, kVariantPidValues = 26;
 constexpr uint8_t kVariantMemOff0 = 27, kVariantMemSingle = 28;
 constexpr uint8_t kVariantMemGenericParity = 29;
+constexpr uint8_t kVariantListen = 30;
 constexpr bool isMemVariant(uint8_t v) {
   return v == kVariantMem || v == kVariantMemOff0 || v == kVariantMemSingle ||
          v == kVariantMemGenericParity;
@@ -327,8 +331,12 @@ static_assert(kVariantA4 == 0 && kVariant0E == 1 && kVariantLive == 2 &&
               kVariantChangeBaud == 22 && kVariantDmrMapTx == 23 &&
               kVariantStopPidFlow == 24 && kVariantPidMapTx == 25 &&
               kVariantPidValues == 26 && kVariantMemOff0 == 27 &&
-              kVariantMemSingle == 28 && kVariantMemGenericParity == 29,
+              kVariantMemSingle == 28 && kVariantMemGenericParity == 29 &&
+              kVariantListen == 30,
               "fixed profile IDs must remain stable");
+static_assert(!isLiveVariant(kVariantListen) && !isRequestVariant(kVariantListen) &&
+              kVariantListen != kVariantLive,
+              "LISTEN must not be reported as a live PID-map session");
 static_assert(memContinuationWord(kVariantMem).first == 0x22 &&
               memContinuationWord(kVariantMem).second == 0xD3 &&
               memContinuationWord(kVariantMemGenericParity).first == 0x22 &&
@@ -382,7 +390,8 @@ const __FlashStringHelper* variantName(uint8_t v) {
          v == kVariantStopPidFlow ? F("STOP_PID_FLOW") :
          v == kVariantPidMapTx ? F("PIDMAP_TX") : v == kVariantPidValues ? F("PID_VALUES") :
          v == kVariantMemOff0 ? F("MEM_OFF0") : v == kVariantMemSingle ? F("MEM_SINGLE") :
-         v == kVariantMemGenericParity ? F("MEM_PARITY") : F("OFF");
+         v == kVariantMemGenericParity ? F("MEM_PARITY") :
+         v == kVariantListen ? F("LISTEN") : F("OFF");
 }
 
 HardwareSerial referenceBus(2);
@@ -3009,6 +3018,46 @@ void tx2PadBench() {
   out.print(F(" completed=")); out.print(completed);
   out.println(F(" DE=LOW no_rmt_start=1 ecu_tx=0 no_auto_retry=1"));
 }
+static_assert(static_cast<unsigned>(CART_INIT) == 5 &&
+              static_cast<unsigned>(RX_SILENCE) == 19 &&
+              static_cast<unsigned>(HARDWARE_INIT) == 20 &&
+              static_cast<unsigned>(OUTPUT_QUEUE_ALLOC) == 21,
+              "fault wire codes must stay stable for host parsers");
+const __FlashStringHelper* faultName(Fault reason) {
+  switch (reason) {
+    case NO_FAULT: return F("NO_FAULT");
+    case BAD_IDLE: return F("BAD_IDLE");
+    case HSK_TX: return F("HSK_TX");
+    case HSK_TIMEOUT: return F("HSK_TIMEOUT");
+    case HSK_ACK: return F("HSK_ACK");
+    case CART_INIT: return F("CART_INIT");
+    case CART_ERR: return F("CART_ERR");
+    case CART_HEADER: return F("CART_HEADER");
+    case CART_PHASE: return F("CART_PHASE");
+    case CART_CADENCE: return F("CART_CADENCE");
+    case CART_TIMER: return F("CART_TIMER");
+    case PAD_MISMATCH: return F("PAD_MISMATCH");
+    case PAD_FRAMING: return F("PAD_FRAMING");
+    case DE_TIMEOUT: return F("DE_TIMEOUT");
+    case RX_OVERFLOW: return F("RX_OVERFLOW");
+    case HOST_STOP: return F("HOST_STOP");
+    case CAPTURE_TIMEOUT: return F("CAPTURE_TIMEOUT");
+    case TRANSPORT_BACKPRESSURE: return F("TRANSPORT_BACKPRESSURE");
+    case DE_MISSING: return F("DE_MISSING");
+    case RX_SILENCE: return F("RX_SILENCE");
+    case HARDWARE_INIT: return F("HARDWARE_INIT");
+    case OUTPUT_QUEUE_ALLOC: return F("OUTPUT_QUEUE_ALLOC");
+  }
+  return F("UNKNOWN");
+}
+void emitFault(Fault reason, const __FlashStringHelper* suffix = nullptr) {
+  out.print(F("FAULT reason="));
+  out.print(static_cast<unsigned>(reason));
+  out.print(F(" name="));
+  out.print(faultName(reason));
+  if (suffix) { out.print(' '); out.print(suffix); }
+  out.println();
+}
 void beginSession(Stage target, uint8_t kind) {
   const bool isVehicleTx = (target == CART_READ) || (target == CART_PASSIVE && kind == 3);
   if (isVehicleTx && !kActiveMasterQualified) {
@@ -3072,9 +3121,9 @@ void beginSession(Stage target, uint8_t kind) {
   portEXIT_CRITICAL(&txLock);
   captureOnly = false;
   variant = kind;
-  const bool listen = target == CART_PASSIVE && kind == 2;
+  const bool listen = target == CART_PASSIVE && kind == kVariantListen;
   if (listen) {
-    if (!openNative()) { stopEverything(CART_INIT); out.println(F("FAULT reason=CART_INIT")); return; }
+    if (!openNative()) { stopEverything(CART_INIT); emitFault(CART_INIT); return; }
     stopLatched = false;
     stage = CART_PASSIVE; captureStartedMs = millis();
     out.print(F("EVENT session=LISTEN_9600 origin=RO_ONLY no_tx=1 epoch=")); out.print(padEvidence.epoch);
@@ -3086,7 +3135,7 @@ void beginSession(Stage target, uint8_t kind) {
   if (offline) {
     // The ECU is already CART link master; no 2400 handshake and no quiet
     // line. DPS words go out only after a full 16-frame baseline block.
-    if (!openNative()) { stopEverything(CART_INIT); out.println(F("FAULT reason=CART_INIT")); return; }
+    if (!openNative()) { stopEverything(CART_INIT); emitFault(CART_INIT); return; }
     joinMode = true;
     framePeriodUs = 0;
     stopLatched = false;
@@ -3131,7 +3180,7 @@ void pollHandshake() {
         // Already in CART. openNative() clears joinMode, repeatDps and
         // framePeriodUs, so those are set after it, matching OFFLINE_JOIN.
         // A4/0E leave repeatDps false: four verified words set captureOnly.
-        if (!openNative()) { stopEverything(CART_INIT); out.println(F("FAULT reason=CART_INIT")); return; }
+        if (!openNative()) { stopEverything(CART_INIT); emitFault(CART_INIT); return; }
         joinMode = true;
         repeatDps = isRepeating(variant);
         framePeriodUs = 0;
@@ -4379,7 +4428,7 @@ void runCommand(const char* cmd) {
   if (!strcmp(cmd, "READ_PIDMAP_TX")) { beginSession(CART_READ, kVariantPidMapTx); return; }
   if (!strcmp(cmd, "READ_PID_VALUES")) { beginSession(CART_READ, kVariantPidValues); return; }
   if (!strcmp(cmd, "OBSERVE")) { beginSession(CART_PASSIVE, 3); return; }
-  if (!strcmp(cmd, "LISTEN_9600")) { beginSession(CART_PASSIVE, 2); return; }
+  if (!strcmp(cmd, "LISTEN_9600")) { beginSession(CART_PASSIVE, kVariantListen); return; }
   out.println(F("DENIED unknown_or_unsafe_command"));
 }
 void pollUsb() {
@@ -4419,7 +4468,9 @@ void setup() {
 #ifdef SME105_BLE
   if (!out.begin()) {
     deOff();
-    Serial.println(F("FAULT reason=OUTPUT_QUEUE_ALLOC no_transmit=1"));
+    Serial.print(F("FAULT reason="));
+    Serial.print(static_cast<unsigned>(OUTPUT_QUEUE_ALLOC));
+    Serial.println(F(" name=OUTPUT_QUEUE_ALLOC no_transmit=1"));
     return; // no timers, BLE, or command processing without the queue
   }
 #endif
@@ -4438,7 +4489,7 @@ void setup() {
   deOff();
   stopLatched = true;
   out.println(F("BOOT SME105_USB_BRIDGE_V1 no_auto_tx=1 DE=LOW source_commands_unverified=1"));
-  if (!gateReady || !deTimer || !slotTimer) out.println(F("FAULT reason=HARDWARE_INIT no_transmit=1"));
+  if (!gateReady || !deTimer || !slotTimer) emitFault(HARDWARE_INIT, F("no_transmit=1"));
   initializeWiFi(); // selected STA/AP credentials + token from NVS; NEVER starts ECU TX
   initializeOtaBootHealth();
 #ifdef SME105_BLE
@@ -4485,7 +4536,7 @@ void loop() {
   if (stage == FAULTED) {
     const Fault reason = failure;
     stopEverything(reason);
-    out.print(F("FAULT reason=")); out.println(static_cast<unsigned>(reason));
+    emitFault(reason);
   }
   flushPadReports();
   if (stage == FINISHING) reportEnd();

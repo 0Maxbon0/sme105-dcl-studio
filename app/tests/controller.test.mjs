@@ -6,6 +6,8 @@ import { test } from "node:test";
 import { createController } from "../js/controller.js";
 import { createReplay } from "../js/mock-transport.js";
 import { EXPECTED_HELLO, EXPECTED_PINS, TIMEOUTS } from "../js/protocol.js";
+import { RETAINED_HOLD_MARGIN_MS, RETAINED_HOLD_RETRY_CAP } from "../js/controller.js";
+import { STR } from "../js/strings.js";
 import * as ble from "../js/ble.js";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -53,7 +55,166 @@ test("an idle bridge with its read latch set is not rearmed", () => {
   assert.equal(controller.requestVehicle("LIVE").ok, true);
   controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=1 fault=19 out_overflow=0 transport_lost=0 usb_skipped=0");
   assert.equal(controller.state.lastSession.verdict.status, "BRIDGE_READ_ALREADY_USED");
+  assert.equal(controller.state.message, STR.rxSilenceLatched);
+  assert.equal(controller.state.restartOffer, true);
   assert.equal(sent.some(command => command.startsWith("ARM_") || command.startsWith("READ_")), false);
+});
+
+test("a host-stop latch keeps the generic read-lock message", () => {
+  const { controller } = harness();
+  identify(controller, { pass: "1" });
+  controller.requestVehicle("LIVE");
+  controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=1 fault=15 out_overflow=0 transport_lost=0 usb_skipped=0");
+  assert.equal(controller.state.lastSession.verdict.status, "BRIDGE_READ_ALREADY_USED");
+  assert.match(controller.state.message, /locked after a previous read/);
+  assert.equal(controller.state.restartOffer, false);
+});
+
+const retainedStatus = (retained) =>
+  `STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 session_retained=${retained} fault=0 fw=30 out_overflow=0 transport_lost=0 usb_skipped=0`;
+
+function finishIdentify(controller, retained = "0") {
+  controller.handleLine(EXPECTED_HELLO);
+  controller.handleLine(EXPECTED_PINS);
+  controller.handleLine(retainedStatus(retained));
+}
+
+test("identify surfaces DENIED immediately and a retained session offers Stop", () => {
+  const { controller, sent, advance } = harness();
+  controller.onConnected("SME105-DCL");
+  controller.handleLine("AUTH OK retained=1 transport=BLE");
+  assert.equal(controller.state.identity.auth, "OK");
+  assert.equal(controller.state.phase, "identify_hello");
+  controller.handleLine("DENIED recovering");
+  assert.equal(controller.state.phase, "retained_hold");
+  assert.equal(controller.state.message, STR.retainedLiveSession);
+  assert.equal(controller.state.deadline, 1000 + 30_000 + RETAINED_HOLD_MARGIN_MS);
+  advance(TIMEOUTS.identify + 1);
+  controller.tick();
+  assert.notEqual(controller.state.message, "Bridge did not answer");
+  assert.equal(controller.state.phase, "retained_hold");
+  assert.equal(controller.state.op, null);
+  controller.requestStop();
+  assert.equal(sent.at(-1), "STOP");
+  assert.equal(controller.state.phase, "stopping");
+  assert.equal(controller.state.op, null);
+  controller.handleLine("EVENT stop=accepted DE=LOW");
+  assert.equal(controller.state.phase, "identify_hello");
+  assert.equal(sent.at(-1), "HELLO");
+  assert.equal(controller.state.identity.helloOk, null);
+  finishIdentify(controller, "0");
+  assert.equal(controller.state.phase, "idle");
+  assert.equal(controller.state.identity.helloOk, true);
+  assert.equal(controller.state.identity.pinsOk, true);
+  assert.equal(controller.requestVehicle("0E").ok, true);
+});
+
+test("identify reports a retained live session from STATUS when this app has no session", () => {
+  const { controller, sent } = harness();
+  controller.onConnected("SME105-DCL");
+  controller.handleLine("AUTH OK transport=BLE");
+  controller.handleLine(EXPECTED_HELLO);
+  controller.handleLine(EXPECTED_PINS);
+  controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 session_retained=1 fault=0 fw=30");
+  assert.equal(controller.state.phase, "retained_hold");
+  assert.equal(controller.state.message, STR.retainedLiveSession);
+  assert.equal(controller.state.op, null);
+  controller.requestStop();
+  assert.equal(sent.at(-1), "STOP");
+});
+
+test("a retained hold re-identifies after the bridge retention window", () => {
+  const { controller, sent, advance } = harness();
+  controller.onConnected("SME105-DCL");
+  controller.handleLine("AUTH OK transport=BLE");
+  controller.handleLine("DENIED recovering");
+  const before = sent.length;
+  advance(30_000 + RETAINED_HOLD_MARGIN_MS + 1);
+  controller.tick();
+  assert.equal(controller.state.phase, "identify_hello");
+  assert.equal(sent.at(-1), "HELLO");
+  assert.equal(controller.state.identity.helloOk, null);
+  assert.ok(sent.length > before);
+  finishIdentify(controller, "0");
+  assert.equal(controller.state.phase, "idle");
+  assert.equal(controller.state.identity.helloOk, true);
+  assert.equal(controller.state.identity.pinsOk, true);
+  assert.equal(controller.state.message, "Bridge idle");
+});
+
+test("a retained hold gives up after the retry cap", () => {
+  const { controller, sent, advance } = harness();
+  controller.onConnected("SME105-DCL");
+  controller.handleLine("AUTH OK transport=BLE");
+  controller.handleLine("DENIED recovering");
+  for (let attempt = 1; attempt <= RETAINED_HOLD_RETRY_CAP; attempt += 1) {
+    advance(30_000 + RETAINED_HOLD_MARGIN_MS + 1);
+    controller.tick();
+    assert.equal(controller.state.phase, "identify_hello", `attempt ${attempt}`);
+    assert.equal(sent.at(-1), "HELLO");
+    finishIdentify(controller, "1");
+    if (attempt < RETAINED_HOLD_RETRY_CAP) {
+      assert.equal(controller.state.phase, "retained_hold", `attempt ${attempt}`);
+      assert.equal(controller.state.deadline, 1000 + attempt * (30_000 + RETAINED_HOLD_MARGIN_MS + 1) + 30_000 + RETAINED_HOLD_MARGIN_MS);
+    }
+  }
+  assert.equal(controller.state.phase, "idle");
+  assert.equal(controller.state.message, STR.retainedLiveSessionStuck);
+  assert.equal(controller.state.identity.helloOk, null);
+  assert.equal(controller.state.identity.pinsOk, null);
+  assert.match(controller.requestVehicle("0E").error, /identity/);
+  controller.onDisconnected();
+  controller.onConnected("SME105-DCL");
+  controller.handleLine("AUTH OK transport=BLE");
+  controller.handleLine("DENIED recovering");
+  assert.equal(controller.state.phase, "retained_hold");
+  controller.onDisconnected();
+  assert.equal(controller.state.phase, "idle");
+  assert.equal(controller.state.link, "disconnected");
+  assert.equal(controller.state.deadline, null);
+  assert.equal(controller.state.identity.helloOk, null);
+});
+
+test("other identify denials do not wait for the hello timeout", () => {
+  const { controller, advance } = harness();
+  controller.onConnected("SME105-DCL");
+  controller.handleLine("DENIED busy_or_unready");
+  assert.equal(controller.state.phase, "idle");
+  assert.match(controller.state.message, /busy_or_unready/);
+  advance(TIMEOUTS.identify + 1);
+  controller.tick();
+  assert.match(controller.state.message, /busy_or_unready/);
+  assert.equal(controller.state.identity.helloOk, null);
+  assert.equal(controller.state.identity.pinsOk, null);
+});
+
+test("a denial after HELLO or PINS clears the unverified identity", () => {
+  const { controller } = harness();
+  controller.onConnected("SME105-DCL");
+  controller.handleLine("AUTH OK transport=BLE");
+  controller.handleLine(EXPECTED_HELLO);
+  assert.equal(controller.state.identity.helloOk, true);
+  assert.equal(controller.state.phase, "identify_pins");
+  controller.handleLine("DENIED busy_or_unready");
+  assert.equal(controller.state.phase, "idle");
+  assert.equal(controller.state.identity.helloOk, null);
+  assert.equal(controller.state.identity.pinsOk, null);
+  controller.handleLine(retainedStatus("0"));
+  assert.match(controller.requestVehicle("0E").error, /identity/);
+
+  const later = harness();
+  later.controller.onConnected("SME105-DCL");
+  later.controller.handleLine("AUTH OK transport=BLE");
+  later.controller.handleLine(EXPECTED_HELLO);
+  later.controller.handleLine(EXPECTED_PINS);
+  assert.equal(later.controller.state.identity.pinsOk, true);
+  assert.equal(later.controller.state.phase, "identify_status");
+  later.controller.handleLine("DENIED remote_busy");
+  assert.equal(later.controller.state.phase, "idle");
+  assert.equal(later.controller.state.identity.helloOk, null);
+  assert.equal(later.controller.state.identity.pinsOk, null);
+  later.controller.handleLine(retainedStatus("0"));
+  assert.match(later.controller.requestVehicle("0E").error, /identity/);
 });
 
 test("completed requests can arm sequentially while the bridge reports read_used=0", () => {

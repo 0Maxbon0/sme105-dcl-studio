@@ -18,6 +18,7 @@ import { createSession, noteSessionLine, sessionVerdict } from "./session.js";
 import { appendCombined, createCombined, finishCombinedSegment, GROUP_WINDOW_MS, LIVE_GROUPS, startCombinedSegment } from "./combined.js";
 import { recordBridgeRaw, recordDiagnosticSample } from "./diagnostics.js";
 import { noResponseFromStart, ignitionConfirmationNeeded, ECU_NO_RESPONSE_MESSAGE } from "./session-outcome.js";
+import { STR } from "./strings.js";
 
 function unique(list) {
   const out = [];
@@ -26,6 +27,9 @@ function unique(list) {
 }
 
 const LIVE_RECOVERY_MS = 30_000;
+/** Past the bridge's 30 s retention window before the app asks again. */
+export const RETAINED_HOLD_MARGIN_MS = 2000;
+export const RETAINED_HOLD_RETRY_CAP = 3;
 
 function isLiveVariant(variant) {
   return VARIANTS[variant]?.kind === "live";
@@ -110,7 +114,9 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     cart: null,
     trust: "none",
     message: "Disconnected",
+    restartOffer: false,
     deadline: null,
+    retainedHoldRetries: 0,
     combined: null,
     archive: null,
     recoveryDeadline: null,
@@ -128,6 +134,49 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
 
   function arm(ms) {
     state.deadline = now() + ms;
+  }
+
+  function clearBridgeIdentity() {
+    state.identity.hello = "";
+    state.identity.helloOk = null;
+    state.identity.pins = "";
+    state.identity.pinsOk = null;
+  }
+
+  function beginIdentify(message = "Checking bridge identity") {
+    clearBridgeIdentity();
+    state.phase = "identify_hello";
+    state.message = message;
+    arm(TIMEOUTS.identify);
+    send("HELLO");
+    touch();
+  }
+
+  function beginRetainedHold() {
+    state.retainedHoldRetries = 0;
+    state.phase = "retained_hold";
+    state.message = STR.retainedLiveSession;
+    arm(LIVE_RECOVERY_MS + RETAINED_HOLD_MARGIN_MS);
+  }
+
+  function giveUpRetainedHold() {
+    state.phase = "idle";
+    state.deadline = null;
+    state.retainedHoldRetries = 0;
+    clearBridgeIdentity();
+    state.message = STR.retainedLiveSessionStuck;
+    touch();
+  }
+
+  /** Another wait, unless this identify cycle already used the retry cap. */
+  function continueRetainedHold() {
+    if ((state.retainedHoldRetries || 0) >= RETAINED_HOLD_RETRY_CAP) {
+      giveUpRetainedHold();
+      return;
+    }
+    state.phase = "retained_hold";
+    state.message = STR.retainedLiveSession;
+    arm(LIVE_RECOVERY_MS + RETAINED_HOLD_MARGIN_MS);
   }
 
   function buildResult(verdict) {
@@ -374,11 +423,20 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     }
     const counters = ["out_overflow", "transport_lost", "usb_skipped"];
     const keys = [...parsed.raw.matchAll(/(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=/g)].map(match => match[1]);
+    const silenceLatched = parsed.fields.fault === "19";
     const clean = parsed.safe && now() - (parsed.receivedAt ?? now()) <= TIMEOUTS.status && parsed.identity === "SME105_USB_BRIDGE_V1" && new Set(keys).size === keys.length &&
-      counters.every(key => parsed.fields[key] === "0") && ["0", "3", "4", "15", "16", "19"].includes(parsed.fields.fault);
+      counters.every(key => parsed.fields[key] === "0") &&
+      (silenceLatched || ["0", "3", "4", "15", "16"].includes(parsed.fields.fault));
     finalize(clean
-      ? { status: "BRIDGE_READ_ALREADY_USED", reason: "The bridge is locked after a previous read. Restart the bridge safely before starting another read." }
+      ? silenceLatched
+        ? { status: "BRIDGE_READ_ALREADY_USED", reason: STR.rxSilenceLatched }
+        : { status: "BRIDGE_READ_ALREADY_USED", reason: "The bridge is locked after a previous read. Restart the bridge safely before starting another read." }
       : { status: "INCOMPLETE", reason: "Bridge read latch is used; transport status is missing or reports a problem." });
+    if (silenceLatched && clean) {
+      state.restartOffer = true;
+      state.message = STR.rxSilenceLatched;
+      touch();
+    }
     return true;
   }
 
@@ -414,8 +472,20 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       return;
     }
     if (state.phase === "identify_status") {
-      state.phase = "idle";
       state.deadline = null;
+      if (parsed.fields.session_retained === "1" && !state.op?.session) {
+        if ((state.retainedHoldRetries || 0) > 0) continueRetainedHold();
+        else beginRetainedHold();
+        return;
+      }
+      state.retainedHoldRetries = 0;
+      if (parsed.fields.fault === "19") {
+        state.phase = "idle";
+        state.restartOffer = true;
+        state.message = STR.rxSilenceLatched;
+        return;
+      }
+      state.phase = "idle";
       state.message = parsed.safe ? "Bridge idle" : "Bridge is not in a safe idle state";
       return;
     }
@@ -636,6 +706,20 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       touch();
       return;
     }
+    if ((state.phase === "identify_hello" || state.phase === "identify_pins" || state.phase === "identify_status") && parsed.type === "denied") {
+      state.deadline = null;
+      if (parsed.reason === "recovering") {
+        if ((state.retainedHoldRetries || 0) > 0) continueRetainedHold();
+        else beginRetainedHold();
+      } else {
+        state.phase = "idle";
+        clearBridgeIdentity();
+        state.retainedHoldRetries = 0;
+        state.message = `${STR.bridgeDenied}: ${parsed.reason || "denied"}.`;
+      }
+      touch();
+      return;
+    }
     if (state.phase === "identify_hello" && parsed.type === "hello") {
       state.identity.hello = parsed.raw;
       state.identity.helloOk = parsed.ok;
@@ -718,6 +802,11 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       ingestRead(parsed);
       if (state.phase === "idle") return;
     }
+    if (parsed.type === "stop" && state.phase === "stopping" && !state.op) {
+      state.retainedHoldRetries = 0;
+      beginIdentify("Checking bridge identity");
+      return;
+    }
     if (parsed.type === "stop" && state.phase === "stopping") {
       // STOP acknowledgement precedes drained RX and END in the real bridge.
       // Keep receiving an established capture until its END or stop timeout.
@@ -747,6 +836,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     if (op.kind !== "live" && (!state.archive || state.archive.variant !== op.variant || state.archive.closed)) state.archive = null;
     op.startedAt = now();
     op.source = state.transport === "demo" ? "simulation" : "bridge";
+    state.restartOffer = false;
     state.op = op;
     if (!op.manualBench || op.variant) {
       state.lastSession = null;
@@ -769,8 +859,9 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
   function stop() {
     if (state.combined) { state.combined.active = false; state.combined.nextPending = false; }
     if (state.phase === "idle" || state.phase === "stopping") { touch(); return; }
+    const retained = state.phase === "retained_hold";
     state.phase = "stopping";
-    state.message = "Stopping";
+    state.message = retained ? "Stopping retained session" : "Stopping";
     arm(TIMEOUTS.stop);
     send("STOP");
     touch();
@@ -905,6 +996,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       state.battery = null;
       state.trust = "none";
       state.identity = { auth: "", hello: "", helloOk: null, pins: "", pinsOk: null };
+      state.retainedHoldRetries = 0;
       state.recoveryDeadline = null;
       state.resuming = false;
       state.phase = "identify_hello";
@@ -929,6 +1021,8 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       if (state.link === "disconnected") return;
       state.link = "disconnected";
       state.recoveryDeadline = null;
+      state.restartOffer = false;
+      state.retainedHoldRetries = 0;
       state.identity.auth = "";
       state.deviceName = "";
       state.transport = "";
@@ -942,6 +1036,14 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
         return;
       }
       if (phase === "idle") {
+        state.message = "Disconnected";
+        touch();
+        return;
+      }
+      if (!state.op && ["retained_hold", "identify_hello", "identify_pins", "identify_status", "stopping"].includes(phase)) {
+        state.phase = "idle";
+        state.deadline = null;
+        clearBridgeIdentity();
         state.message = "Disconnected";
         touch();
         return;
@@ -1009,6 +1111,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       if (state.transport === "ble" && state.identity.auth !== "OK") return { ok: false, error: "bridge authentication pending" };
       if (state.phase !== "idle") return { ok: false, error: "busy" };
       if (state.identity.helloOk !== true || state.identity.pinsOk !== true) return { ok: false, error: "bridge identity not verified" };
+      state.restartOffer = false;
       state.phase = "reboot_status";
       state.message = "Checking bridge before restart";
       arm(TIMEOUTS.status);
@@ -1566,7 +1669,25 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       }
       if (state.deadline == null || now() < state.deadline) return false;
       state.deadline = null;
+      if (state.phase === "retained_hold") {
+        const attempt = (state.retainedHoldRetries || 0) + 1;
+        if (attempt > RETAINED_HOLD_RETRY_CAP) {
+          giveUpRetainedHold();
+          return true;
+        }
+        state.retainedHoldRetries = attempt;
+        beginIdentify("Checking whether the bridge released the retained session");
+        return true;
+      }
       if (state.phase === "stopping") {
+        if (!state.op) {
+          state.phase = "idle";
+          state.retainedHoldRetries = 0;
+          clearBridgeIdentity();
+          state.message = "Stop was sent, but the bridge did not confirm it.";
+          touch();
+          return true;
+        }
         finalize({
           status: state.op?.forceStatus || "INCOMPLETE",
           reason: state.op?.forceReason || "timed out",
@@ -1596,6 +1717,10 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
         return true;
       }
       state.phase = "idle";
+      if (state.retainedHoldRetries) {
+        clearBridgeIdentity();
+        state.retainedHoldRetries = 0;
+      }
       state.message = "Bridge did not answer";
       touch();
       return true;

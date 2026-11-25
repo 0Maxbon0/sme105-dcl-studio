@@ -4,18 +4,21 @@ This document is for **offline software evaluation** first. Building
 the Android app or ESP32 image does not require attaching a vehicle or
 transmitting anything to an ECU.
 
-## Source of truth (local working tree, 25 November 2026)
+## Source of truth (local working tree, 26 November 2026)
+
+Current source is Android **2.2.2** / build **32** and ESP32 firmware **v31**. Hardware flash and app install are pending. The 26 November v2.2.1 / v30 installation is historical.
 
 | Item | Where to verify | Local value at documentation time |
 | --- | --- | --- |
 | Git source | `git rev-parse --short HEAD` | Run the command; the local rebranding branch may be ahead of GitHub |
-| Android app version | `app/js/protocol.js` and `android/app/build.gradle` | `2.2.1` / build `31` |
-| Firmware version | `kUsbInstalledBuildVersion` in `firmware/sme105_usb_bridge/sme105_usb_bridge.ino` | `30` |
+| Android app version | `app/js/protocol.js` and `android/app/build.gradle` | `2.2.2` / build `32` |
+| Firmware version | `kUsbInstalledBuildVersion` in `firmware/sme105_usb_bridge/sme105_usb_bridge.ino` | `31` (source; not yet flashed) |
 | Firmware profiles | `firmware/sme105_usb_bridge/platformio.ini` | `esp32dev` (Wi-Fi), `esp32dev_ble` (alternative BLE) |
 | Native package | `capacitor.config.json` | `com.maximizotech.sme105dclstudio` |
 
 **Important:** historical Android `1.8.17` acceptance evidence,
-the November 11 `1.8.18` debug APK, and today's `2.2.1` source
+the November 11 `1.8.18` debug APK, the installed `2.2.1` / firmware v30 pair,
+and today's `2.2.2` / firmware v31 source
 are **different revisions**. Do not label older artifacts
 as fresh build outputs or assume the latest code was flashed/installed.
 

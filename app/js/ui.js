@@ -1289,6 +1289,7 @@ export function renderSettings(state) {
 
 export function render(state) {
   latestState = state;
+  // retained_hold is not idle, so Stop stays available and vehicle actions stay disabled.
   const busy = state.phase !== "idle" || !!state.combined?.active;
   const linked = state.link === "ready";
   const codesWarning = $("codes-link-warning"); if (codesWarning) codesWarning.hidden = linked;
@@ -1339,6 +1340,11 @@ export function render(state) {
 
   const actions = ["read-codes-btn", "koeo-btn", "koer-btn", "live-start", "offline-btn", "bench-btn", "reboot-btn", "clear-btn"];
   for (const id of actions) $(id).disabled = !linked || busy || !!state.recovering || !!state.review?.active;
+  const reboot = $("reboot-btn");
+  if (reboot && state.restartOffer && linked && !busy && !state.review?.active) {
+    reboot.disabled = false;
+    reboot.title = STR.rxSilenceLatched;
+  }
   $("stored-code-mode").disabled = busy;
   $("live-set").disabled = busy || !!state.recovering;
   const dataset = $("live-set");

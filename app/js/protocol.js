@@ -1,6 +1,6 @@
 /** ASCII line protocol for the SME105 bridge. No DOM, no Bluetooth. */
 
-export const VERSION = "2.2.1";
+export const VERSION = "2.2.2";
 export const APP_VERSION = VERSION;
 
 export const NUS_SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
@@ -74,7 +74,28 @@ export const END_REASONS = {
   17: "TRANSPORT_BACKPRESSURE",
   18: "DE_MISSING",
   19: "RX_SILENCE (no UART1 bytes for five seconds)",
+  20: "HARDWARE_INIT (timers or the DE gate did not start)",
+  21: "OUTPUT_QUEUE_ALLOC (bridge output queue was not created)",
 };
+
+/** Host watchdog sits this far past the firmware capture limit so END can arrive. */
+export const CAPTURE_WATCHDOG_MARGIN_MS = 3000;
+
+/** Firmware capture windows in sme105_usb_bridge.ino. Watchdogs add CAPTURE_WATCHDOG_MARGIN_MS. */
+const FIRMWARE_CAPTURE_MS = Object.freeze({
+  standard: 10000,
+  pidMapTx: 5000,
+  offline: 8000,
+  clear: 4000,
+  mem: 10000,
+  koeo: 60000,
+  koer: 240000,
+  live: 180 * 60 * 1000,
+});
+
+function captureWatchdog(captureMs) {
+  return captureMs + CAPTURE_WATCHDOG_MARGIN_MS;
+}
 
 /** Timeouts in milliseconds. Session timeouts start when READ is sent. */
 export const TIMEOUTS = {
@@ -83,17 +104,18 @@ export const TIMEOUTS = {
   arm: 8000,
   stop: 8000,
   bench: 15000,
-  codes: 20000,
-  KOEO: 75000,
-  KOER: 5 * 60 * 1000,
-  LIVE: 181 * 60 * 1000,
-  LIVE2: 181 * 60 * 1000,
-  LIVE3: 181 * 60 * 1000,
-  ALL: 181 * 60 * 1000,
-  CLR: 12000,
-  MEM: 20000,
-  OFF: 15000,
-  DCL_PROBE: 20000,
+  codes: captureWatchdog(FIRMWARE_CAPTURE_MS.standard),
+  KOEO: captureWatchdog(FIRMWARE_CAPTURE_MS.koeo),
+  KOER: captureWatchdog(FIRMWARE_CAPTURE_MS.koer),
+  LIVE: captureWatchdog(FIRMWARE_CAPTURE_MS.live),
+  LIVE2: captureWatchdog(FIRMWARE_CAPTURE_MS.live),
+  LIVE3: captureWatchdog(FIRMWARE_CAPTURE_MS.live),
+  ALL: captureWatchdog(FIRMWARE_CAPTURE_MS.live),
+  CLR: captureWatchdog(FIRMWARE_CAPTURE_MS.clear),
+  MEM: captureWatchdog(FIRMWARE_CAPTURE_MS.mem),
+  OFF: captureWatchdog(FIRMWARE_CAPTURE_MS.offline),
+  DCL_PROBE: captureWatchdog(FIRMWARE_CAPTURE_MS.standard),
+  PIDMAP_TX: captureWatchdog(FIRMWARE_CAPTURE_MS.pidMapTx),
 };
 
 const EXPERIMENT_CATALOGUE_SOURCE = {
@@ -180,9 +202,9 @@ const EXPERIMENT_CATALOGUE_SOURCE = {
     description: "Initial request block intended to load the diagnostic PID map sequence before reading live values. No November 8 vehicle verification is recorded.",
     source: "doncreat0r/eeciv + flxkrmr", sourceUrl: "https://github.com/doncreat0r/eeciv",
     parityStatus: "GENERIC_MATCH", evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1),
-    classification: "STATE_CHANGING", risk: "LOW", timeoutMs: 10000,
+    classification: "STATE_CHANGING", risk: "LOW", timeoutMs: 5000,
     requiredEcuState: "ANY_POWERED", repeats: false, requiresMapOrQualifier: true,
-    armCommand: "ARM_LIVE", readCommand: "READ_LIVE", variantKey: "LIVE",
+    armCommand: "ARM_PIDMAP_TX", readCommand: "READ_PIDMAP_TX", variantKey: "PIDMAP_TX",
     sendable: true, blockedReason: null,
   }),
   F_READ_PIDMAP: Object.freeze({
@@ -213,8 +235,8 @@ const EXPERIMENT_CATALOGUE_SOURCE = {
     description: "Streams PID telemetry values after map configuration and is used in LIVE profiles. No November 8 vehicle verification is recorded.",
     source: "doncreat0r/eeciv + flxkrmr", sourceUrl: "https://github.com/doncreat0r/eeciv",
     parityStatus: "GENERIC_MATCH", evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1),
-    classification: "READ_ONLY", risk: "LOW", timeoutMs: 180 * 60 * 1000,
-    requiredEcuState: "ANY_POWERED", repeats: true, requiresMapOrQualifier: true,
+    classification: "READ_ONLY", risk: "LOW", timeoutMs: 10000,
+    requiredEcuState: "ANY_POWERED", repeats: false, requiresMapOrQualifier: true,
     armCommand: "ARM_PID_VALUES", readCommand: "READ_PID_VALUES", variantKey: "PID_VALUES",
     sendable: true, blockedReason: null,
   }),
@@ -378,14 +400,14 @@ const EXPERIMENT_CATALOGUE_SOURCE = {
 };
 
 const BASELINE_FIRMWARE_CANDIDATES = new Set([
-  "STORED_0E", "STORED_A4", "CLEAR_DTC", "KOEO_253E", "KOER_253E", "GO_OFFLINE", "PIDMAP_TX",
+  "STORED_0E", "STORED_A4", "CLEAR_DTC", "KOEO_253E", "KOER_253E", "GO_OFFLINE",
 ]);
 const DISCOVERY_FIRMWARE_CANDIDATES = new Set([
   "ECU_STATUS", "PIDMAP", "DMRMAP", "DMR_VALUES", "PID_DMR_BOTH",
 ]);
 const EXPANDED_FIRMWARE_CANDIDATES = new Set([
   "PIDMAP_ALT", "KOEO_ALT", "CLEAR_A1", "CLEAR_F4", "CHANGE_BAUD", "DMRMAP_TX",
-  "STOP_PID_FLOW", "PID_VALUES", "MEMORY_READ", "MEM_OFF0", "MEM_SINGLE", "MEM_PARITY",
+  "STOP_PID_FLOW", "PID_VALUES", "PIDMAP_TX", "MEMORY_READ", "MEM_OFF0", "MEM_SINGLE", "MEM_PARITY",
 ]);
 
 function minimumFirmwareFor(candidate) {
@@ -574,9 +596,9 @@ export const VARIANTS = {
   ALL: { command: "ALL", kind: "live", label: "ALL", timeoutMs: TIMEOUTS.ALL, expectMs: 180 * 60 * 1000 },
   CLR: { command: "CLR", kind: "clear", label: "CLR", timeoutMs: TIMEOUTS.CLR, expectMs: 4000 },
   MEM: { command: "MEM", kind: "memory", label: "MEM", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
-  MEM_OFF0: { command: "MEM_OFF0", kind: "memory", label: "MEM offset zero", timeoutMs: 13000, expectMs: 13000 },
-  MEM_SINGLE: { command: "MEM_SINGLE", kind: "memory", label: "MEM single block", timeoutMs: TIMEOUTS.MEM, expectMs: TIMEOUTS.MEM },
-  MEM_PARITY: { command: "MEM_PARITY", kind: "memory", label: "MEM VPARITY", timeoutMs: 13000, expectMs: 13000 },
+  MEM_OFF0: { command: "MEM_OFF0", kind: "memory", label: "MEM offset zero", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
+  MEM_SINGLE: { command: "MEM_SINGLE", kind: "memory", label: "MEM single block", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
+  MEM_PARITY: { command: "MEM_PARITY", kind: "memory", label: "MEM VPARITY", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
   OFF: { command: "OFF", kind: "offline", label: "OFF", timeoutMs: TIMEOUTS.OFF, expectMs: 15000 },
   ECU_STATUS: { command: "ECU_STATUS", kind: "probe", label: "ECU status · 03 81", timeoutMs: TIMEOUTS.DCL_PROBE, expectMs: TIMEOUTS.DCL_PROBE },
   PIDMAP: { command: "PIDMAP", kind: "probe", label: "PID map · 00 5E", timeoutMs: TIMEOUTS.DCL_PROBE, expectMs: TIMEOUTS.DCL_PROBE },
@@ -584,7 +606,8 @@ export const VARIANTS = {
   DMRMAP: { command: "DMRMAP", kind: "probe", label: "DMR map · 24 2E", timeoutMs: TIMEOUTS.DCL_PROBE, expectMs: TIMEOUTS.DCL_PROBE },
   DMR: { command: "DMR", kind: "probe", label: "DMR values · 22 C6", timeoutMs: TIMEOUTS.DCL_PROBE, expectMs: TIMEOUTS.DCL_PROBE },
   BOTH: { command: "BOTH", kind: "probe", label: "PID + DMR values · 27 1E", timeoutMs: TIMEOUTS.DCL_PROBE, expectMs: TIMEOUTS.DCL_PROBE },
-  PID_VALUES: { command: "PID_VALUES", kind: "probe", label: "PID values · 21 F6", timeoutMs: TIMEOUTS.DCL_PROBE, expectMs: TIMEOUTS.DCL_PROBE },
+  PID_VALUES: { command: "PID_VALUES", kind: "probe", label: "PID values · 21 F6", timeoutMs: TIMEOUTS.DCL_PROBE, expectMs: 10000 },
+  PIDMAP_TX: { command: "PIDMAP_TX", kind: "probe", label: "Transmit PID map · 41 96", timeoutMs: TIMEOUTS.PIDMAP_TX, expectMs: 5000 },
   KOEO_ALT: { command: "KOEO_ALT", kind: "probe", label: "Alternate KOEO · 25 94", timeoutMs: TIMEOUTS.KOEO, expectMs: TIMEOUTS.KOEO },
   CLEAR_A1: { command: "CLEAR_A1", kind: "probe", label: "Clear DCL flags · 01 A1", timeoutMs: TIMEOUTS.CLR, expectMs: TIMEOUTS.CLR },
   CLEAR_F4: { command: "CLEAR_F4", kind: "probe", label: "Clear DCL errors · 01 F4", timeoutMs: TIMEOUTS.CLR, expectMs: TIMEOUTS.CLR },
@@ -677,6 +700,13 @@ function num(fields, key) {
   return Number.isFinite(n) ? n : null;
 }
 
+const FAULT_NAME_BY_CODE = Object.freeze(Object.fromEntries(
+  Object.entries(END_REASONS).map(([code, label]) => [Number(code), String(label).split(/[\s(]/)[0]]),
+));
+const FAULT_CODE_BY_NAME = Object.freeze(Object.fromEntries(
+  Object.entries(FAULT_NAME_BY_CODE).map(([code, name]) => [name, Number(code)]),
+));
+
 export function parseLine(line) {
   const raw = String(line).replace(/\r$/, "");
   if (raw.startsWith("KLINE ")) return { type: "kline", raw, channel: "KLINE", hardwareVerified: false, fields: parseFields(raw) };
@@ -699,7 +729,10 @@ export function parseLine(line) {
     }
     return { type: "fault", raw, reason: "RX_BATCH_FORMAT" };
   }
-  if (raw === "AUTH OK" || raw === "AUTH OK transport=BLE") return { type: "auth", ok: true, raw };
+  if (raw === "AUTH OK" || raw.startsWith("AUTH OK ")) {
+    const fields = parseFields(raw);
+    return { type: "auth", ok: true, raw, retained: fields.retained === "1", transport: fields.transport || "" };
+  }
   if (raw.startsWith("DENIED") || raw.startsWith("TX2_BENCH_DENIED")) {
     return { type: "denied", raw, reason: raw.replace(/^(DENIED|TX2_BENCH_DENIED)\s*/, "") };
   }
@@ -716,7 +749,10 @@ export function parseLine(line) {
   if (raw.startsWith("TX2_BENCH")) return { type: "bench", raw };
   if (raw.startsWith("FAULT")) {
     const fields = parseFields(raw);
-    return { type: "fault", raw, reason: num(fields, "reason"), fields };
+    const named = FAULT_CODE_BY_NAME[fields.reason] ?? FAULT_CODE_BY_NAME[fields.name];
+    const reason = num(fields, "reason") ?? (named == null ? null : named);
+    const name = fields.name || FAULT_NAME_BY_CODE[reason] || (num(fields, "reason") == null ? fields.reason || "" : "");
+    return { type: "fault", raw, reason, name, fields };
   }
   if (raw.startsWith("END ")) {
     const fields = parseFields(raw);

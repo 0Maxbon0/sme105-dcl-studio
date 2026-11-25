@@ -19,15 +19,16 @@ def word(data: int) -> tuple[int, int]:
     return b0, (par << 4) | nib
 
 
-def synthetic_capture(values: dict[int, int]) -> str:
-    lines = ["EVENT session=READ_CANDIDATE"]
+def synthetic_capture(values: dict[int, int], pids=None, marker: str = "") -> str:
+    lines = ["EVENT session=READ_CANDIDATE", marker] if marker else ["EVENT session=READ_CANDIDATE"]
+    chosen = pids or dl.LIVE_PIDS
     t = 1_000_000
     for _block in range(3):
         for frame in range(16):
             slots = {1: word((frame << 8) | 0xF8)}  # ID word: rpm byte, frame id in bits 8-11
             if frame == 4:
                 slots[2] = word(0x621)  # current DIAGMODE 21H, length 6
-            pid = dl.LIVE_PIDS[frame]
+            pid = chosen[frame]
             if pid:
                 slots[3] = word(values[pid])
             lines += [f"RX t_us={t} byte=00", f"RX t_us={t + 1042} byte=00"]
@@ -59,6 +60,32 @@ class DecodeLivePidsTests(unittest.TestCase):
         self.assertEqual(last["ECT"], "87.8")       # 190 degF
         self.assertEqual(last["VBAT"], "12.5")      # 200 / 16 V
         self.assertEqual(last["BP"], "29.5")        # 236 / 8 inHg
+
+    def test_live3_uses_the_live3_pid_list(self) -> None:
+        raw = {pid: 80 for pid in dl.LIVE3_PIDS[1:]}
+        raw[0x02] = 240
+        with tempfile.TemporaryDirectory() as tmp:
+            cap = Path(tmp) / "live3.txt"
+            cap.write_text(
+                synthetic_capture(raw, dl.LIVE3_PIDS, "EVENT read_armed variant=LIVE3"),
+                encoding="utf-8",
+            )
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(dl.decode(cap, Path(tmp) / "live3.csv"), 0)
+            rows = (Path(tmp) / "live3.csv").read_text(encoding="utf-8").splitlines()
+        names = {row.split(",")[1] for row in rows[1:]}
+        self.assertIn("MAP", names)
+        self.assertNotIn("VS", names)
+        self.assertNotIn("FMEM_FLAGS", names)
+        self.assertIn("MAP", out.getvalue())
+        selected, all_mode = dl.select_pid_set("variant=LIVE3\n")
+        self.assertIs(selected, dl.LIVE3_PIDS)
+        self.assertFalse(all_mode)
+        live2, _ = dl.select_pid_set("variant=LIVE2\n")
+        self.assertIs(live2, dl.LIVE2_PIDS)
+        live, _ = dl.select_pid_set("variant=LIVE\n")
+        self.assertIs(live, dl.LIVE_PIDS)
 
     def test_no_values_without_mode_21h(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

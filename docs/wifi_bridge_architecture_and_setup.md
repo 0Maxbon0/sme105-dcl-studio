@@ -1,4 +1,6 @@
-# SME105 Direct Wi-Fi Bridge — One-Passphrase Setup (v1.8.17 / ESP32 v29)
+# SME105 Direct Wi-Fi Bridge — One-Passphrase Setup
+
+**Current source (26 November 2026):** Android v2.2.2 / ESP32 firmware v31. Hardware flash and app install are pending. The 9 November 2026 bench below used Android v1.8.17 and ESP32 v29 and is historical.
 
 **9 November 2026 bench update:** the owner confirmed that the phone joined
 the ESP32's own hotspot directly and that isolated output indicator LEDs lit
@@ -46,7 +48,7 @@ The operator must have safe access to the ESP32's own USB serial port and verify
 Use a bench setup disconnected from the vehicle bus for acceptance. Never
 pass a password on the process command line or in a Git-tracked file.
 
-Build Wi-Fi firmware **v29** with:
+Build the current Wi-Fi firmware **v31** (not yet flashed; the 9 November 2026 installed image was v29) with:
 
 ```bash
 ./.venv/bin/pio run -d firmware/sme105_usb_bridge -e esp32dev
@@ -82,7 +84,7 @@ Use neither `WIFI_FORGET` nor an NVS erase to change the direct-AP password:
 NVS snapshot before password migration and retain the old firmware binary for
 rollback. A successful NVS write is not yet proof of a working Android link.
 
-## Android v1.8.17
+## Android install steps (historical v1.8.17 procedure)
 
 1. Install the updated signed APK using `adb install -r` (do **not** uninstall,
    clear app data, or wipe IndexedDB and historical RAW captures).

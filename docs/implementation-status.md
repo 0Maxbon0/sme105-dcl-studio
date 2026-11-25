@@ -1,11 +1,11 @@
 # SME105 DCL Studio — current implementation status
 
-**As of 2026-11-09.** See the [main README](../README.md) for the active release and [references](REFERENCES.md) for all traced external sources. Old release reports document their own dates, not the current installed baseline.
+**Current source: 26 November 2026,** Android **v2.2.2 / build 32** and ESP32 firmware **v31**. Hardware flash and app install are pending. See the [main README](../README.md). The 9 November 2026 rows below are historical. Old release reports document their own dates.
 
 | Area | Status | Verification boundary |
 | --- | --- | --- |
-| Native Android application | **v1.8.17 / build 19, installed** | New APK built with JDK21, deployed using `adb install -r`; WebView data retained |
-| ESP32 Wi-Fi firmware | **v29 `esp32dev`, installed** | Flash verified by esptool digest, USB `fw=29`, safe idle and OTA valid |
+| Native Android application | **Source v2.2.2 / build 32; install pending** | The 9 November 2026 installed build was v1.8.17 / build 19 (`adb install -r`, WebView data retained). That install is historical. |
+| ESP32 Wi-Fi firmware | **Source v31; flash pending** | The 9 November 2026 installed image was v29 `esp32dev` (esptool digest, USB `fw=29`). That flash is historical. |
 | Direct ESP32 Hotspot | **Owner-reported bench PASS** | Phone paired to ESP32 without router; on isolated output demonstration, local LEDs lit; user accepted result |
 | One user-visible password | **Implemented** | WPA2 association plus internally PBKDF2-derived TCP `AUTH`; token UI removed |
 | Android/ESP32 long-term Wi-Fi stability | **Not separately certified** | No-internet Android Wi-Fi policy and session persistence need dedicated extended run evidence |

@@ -1,6 +1,6 @@
 # SME105 DCL Studio — engineering handoff
 
-**Current baseline: 2026-11-09** · `main` · Ford Escort 1998 1.6 Zetec-E / EEC-IV SME105 `97AB-12A650-KA` · ESP32+MAX487 · Android v1.8.17 / firmware v29.
+**Current source: 26 November 2026** · Android **v2.2.2** (build **32**) / ESP32 firmware **v31**. Hardware flash and app install are pending. The 9 November 2026 installed baseline (Android v1.8.17 / firmware v29) recorded below is historical. Ford Escort 1998 1.6 Zetec-E / EEC-IV SME105 `97AB-12A650-KA` · ESP32+MAX487.
 
 This is the active short engineering context. Read [README](README.md), [ROADMAP](ROADMAP.md), [wiring safety](docs/wiring-safety.md), [experiment matrix](docs/sme105-dcl-experiment-plan-2026-11-07.md) and [references](docs/REFERENCES.md) before modifying protocol or vehicle code. Keep all uncertain ECU behavior explicitly labelled.
 

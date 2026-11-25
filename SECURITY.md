@@ -2,7 +2,7 @@
 
 ## Status
 
-SME105 DCL Studio is **experimental**. The Android application and ESP32 v29 bridge are intended for owner-controlled, isolated bench engineering. This is not a production-safe vehicle diagnostic or an approved actuator-control system.
+SME105 DCL Studio is **experimental**. Current source is Android **v2.2.2** and ESP32 firmware **v31**; hardware flash and app install are pending. The 9 November 2026 installed baseline (Android v1.8.17 and ESP32 v29) is historical. The application and bridge are intended for owner-controlled, isolated bench engineering. This is not a production-safe vehicle diagnostic or an approved actuator-control system.
 
 ## Reporting vulnerabilities
 

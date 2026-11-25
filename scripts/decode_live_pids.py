@@ -24,6 +24,8 @@ LIVE_PIDS = (0x00, 0x01, 0x0F, 0x10, 0x05, 0x06, 0x09, 0x11,
              0x03, 0x04, 0x0C, 0x0D, 0x08, 0x18, 0x27, 0x28)
 LIVE2_PIDS = (0x00, 0x01, 0x24, 0x25, 0x2B, 0x09, 0x2A, 0x15,
               0x1A, 0x1B, 0x2F, 0x2E, 0x0B, 0x0E, 0x2D, 0x11)
+LIVE3_PIDS = (0x00, 0x01, 0x02, 0x07, 0x12, 0x13, 0x17, 0x26,
+              0x30, 0x32, 0x35, 0x36, 0x37, 0x38, 0x11, 0x04)
 ALL_LIVE_MAP = (
     (0,0,0), (0x01,0x24,0x02), (0x0F,0x25,0x07), (0x10,0x2B,0x12),
     (0x05,0x2A,0x13), (0x06,0x15,0x17), (0x09,0x1A,0x26),
@@ -95,6 +97,17 @@ PIDS = {
 }
 
 
+def select_pid_set(text: str) -> tuple[tuple[int, ...], bool]:
+    """Return (pid list, all-mode). LIVE3 must be tested before LIVE2 and LIVE."""
+    if re.search(r"(?:variant=|live_pid_map set=)ALL(?:\s|$)", text):
+        return tuple(dict.fromkeys(pid for frame in ALL_LIVE_MAP for pid in frame)), True
+    if re.search(r"(?:variant=|live_pid_map set=)LIVE3(?:\s|$)", text):
+        return LIVE3_PIDS, False
+    if re.search(r"(?:variant=|live_pid_map set=)LIVE2(?:\s|$)", text):
+        return LIVE2_PIDS, False
+    return LIVE_PIDS, False
+
+
 def parity_ok(b0: int, b1: int) -> bool:
     return ((b0 & 15) ^ (b0 >> 4) ^ (b1 & 15) ^ 0xA) == (b1 >> 4)
 
@@ -155,10 +168,7 @@ def decode(path: Path, csv_path: Path | None) -> int:
         print(f"invalid compact RX evidence: {exc}")
         return 2
     frames = frames_from(rx)
-    pid_set = LIVE2_PIDS if "variant=LIVE2" in text else LIVE_PIDS
-    all_mode = bool(re.search(r"(?:variant=|live_pid_map set=)ALL(?:\s|$)", text))
-    if all_mode:
-        pid_set = tuple(dict.fromkeys(pid for frame in ALL_LIVE_MAP for pid in frame))
+    pid_set, all_mode = select_pid_set(text)
     rows: list[tuple[float, str, int, float]] = []
     bad = 0
     mode = None

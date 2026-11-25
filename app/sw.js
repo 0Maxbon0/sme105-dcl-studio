@@ -1,4 +1,4 @@
-const CACHE_NAME = 'eeciv-v2.2.1';
+const CACHE_NAME = 'eeciv-v2.2.2';
 const FILES = [
   "./",
   "./index.html",
@@ -37,7 +37,7 @@ const FILES = [
   "./icons/nav-settings.svg",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
-  "./js/app.js?v=31",
+  "./js/app.js?v=32",
   "./js/ui.js",
   "./js/strings.js",
   "./js/protocol.js",

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import { APP_VERSION, MEM_EXPERIMENTS, EXPERIMENT_CATALOGUE } from "../js/protocol.js";
+import { STR } from "../js/strings.js";
 import { renderDclCommandExplorer, wireDclCommandExplorer, applyStaticStrings, showView, render } from "../js/ui.js";
 
 test("Settings structure has exactly four compact groups plus Engineering Lab entry", async () => {
@@ -564,6 +565,43 @@ test("Firmware status filter is hidden and candidate details show concise vehicl
     assert.match(detailBody.textContent, /Engine:/);
     const condCard = detailBody.querySelector(".dcl-condition-card");
     assert.ok(condCard, "Condition card must be rendered prominently");
+  } finally {
+    dom.window.close();
+    globalThis.window = oldWindow;
+    globalThis.document = oldDocument;
+  }
+});
+
+test("RX silence offers the existing reboot action and a retained hold shows Stop", async () => {
+  const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  const dom = new JSDOM(html, { url: "https://dcl-studio.test/" });
+  const oldWindow = globalThis.window, oldDocument = globalThis.document;
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  try {
+    const state = {
+      link: "ready",
+      phase: "idle",
+      transport: "ble",
+      identity: { auth: "OK", helloOk: true, pinsOk: true },
+      bench: { pass: true },
+      status: { fields: { fw: "30", DE: "LOW", stage: "0" }, raw: "" },
+      restartOffer: true,
+      message: STR.rxSilenceLatched,
+    };
+    render(state);
+    const reboot = document.getElementById("reboot-btn");
+    assert.equal(reboot.disabled, false);
+    assert.equal(reboot.title, STR.rxSilenceLatched);
+    assert.equal(document.getElementById("message").textContent, STR.rxSilenceLatched);
+    state.phase = "retained_hold";
+    state.restartOffer = false;
+    state.message = STR.retainedLiveSession;
+    render(state);
+    const stop = document.getElementById("stop-btn");
+    assert.equal(stop.hidden, false);
+    assert.equal(stop.disabled, false);
+    assert.equal(document.getElementById("message").textContent, STR.retainedLiveSession);
   } finally {
     dom.window.close();
     globalThis.window = oldWindow;

@@ -1,6 +1,6 @@
 # Escort SME-105 Diagnostic Lab — Android application
 
-**Current source and verified installation:** EscortScope by Basita, Android **v2.2.1 / build 31**, installed in place via ADB on 26 November 2026. ESP32 firmware **v30** has Wi-Fi and BLE profiles; BLE v30 was physically verified on an isolated bench, not on the vehicle. This directory is the **canonical HTML/CSS/JavaScript source for the native Android app** packaged through Capacitor `webDir: "app"`. **It must not be removed as a legacy website.** See [identity and release notes](../docs/BRANDING_RELEASE.md).
+**Current source:** EscortScope by Basita, Android **v2.2.2 / build 32**, ESP32 firmware **v31**. Hardware flash and app install are pending. The last installed pair, Android **v2.2.1 / build 31** and firmware **v30** (BLE v30 verified on an isolated bench, not on the vehicle), is historical. This directory is the **canonical HTML/CSS/JavaScript source for the native Android app** packaged through Capacitor `webDir: "app"`. **It must not be removed as a legacy website.** See [identity and release notes](../docs/BRANDING_RELEASE.md).
 
 The rebrand changes the launcher label, color palette, app icons and new export directory. The `applicationId` and IndexedDB keys remain unchanged; existing recordings and older files in `Downloads/SME105 DCL Studio` are not moved or deleted. See [rebranding and update notes](../docs/BRANDING_RELEASE.md).
 
@@ -10,7 +10,7 @@ Read the [architecture](../docs/ARCHITECTURE.md) and [source walkthrough](../doc
 
 ## Direct ESP32 Wi-Fi — no router
 
-1. Flash/use the Wi-Fi firmware v30, not the separate `esp32dev_ble` variant. ESP32 provides a WPA2 2.4 GHz SoftAP, typically `SME105-DIRECT-2BF8`, with a fixed `10.77.13.1:8765` listener (one associated client).
+1. The current Wi-Fi source is firmware v31 and has not been flashed. The last flashed image was v30. Do not flash the separate `esp32dev_ble` image when using Wi-Fi. ESP32 provides a WPA2 2.4 GHz SoftAP, typically `SME105-DIRECT-2BF8`, with a fixed `10.77.13.1:8765` listener (one associated client).
 2. In Android **Settings → Wi-Fi Bridge**, confirm the actual board SSID, enter the **one WPA2 passphrase**, and tap **Save Passphrase**. It is encrypted in Android Keystore-backed private storage, **not** browser localStorage or the source files.
 3. Tap **Connect** and accept the Android local-only Wi-Fi request. Because this hotspot has no Internet access, Android may display a network preference/no-Internet warning; maintain the device network association.
 4. The Android native plugin derives the existing 32-hex `AUTH` value from this single user-entered secret (PBKDF2-HMAC-SHA256 with an SSID-bound salt) and must receive exact `AUTH OK` before using the bridge. There is **no manually entered bridge token**.

@@ -12,6 +12,7 @@ import {
   VARIANTS,
   dclVParityByte,
   evidenceLevelName,
+  CAPTURE_WATCHDOG_MARGIN_MS,
   chunkBytes,
   createLineBuffer,
   encodeCommand,
@@ -75,7 +76,19 @@ test("RX, pad, end and denial lines", () => {
   assert.equal(end.ro_bytes, 3810);
   assert.equal(end.reasonName, "CAPTURE_TIMEOUT");
   assert.equal(parseLine("DENIED remote_busy").type, "denied");
-  assert.equal(parseLine("AUTH OK transport=BLE").ok, true);
+  const bleAuth = parseLine("AUTH OK transport=BLE");
+  assert.equal(bleAuth.ok, true);
+  assert.equal(bleAuth.retained, false);
+  assert.equal(bleAuth.transport, "BLE");
+  const retained = parseLine("AUTH OK retained=1");
+  assert.equal(retained.ok, true);
+  assert.equal(retained.retained, true);
+  assert.equal(retained.transport, "");
+  const both = parseLine("AUTH OK retained=1 transport=BLE");
+  assert.equal(both.ok, true);
+  assert.equal(both.retained, true);
+  assert.equal(both.transport, "BLE");
+  assert.equal(parseLine("AUTH OKAY").type, "other");
 });
 
 test("malformed RX cannot enter the decoder as a valid byte", () => {
@@ -226,6 +239,47 @@ test("firmware compatibility parses numeric and status-form versions", () => {
   assert.equal(firmwareCompatibility(candidate, 27).connected, 27);
   assert.equal(firmwareCompatibility(candidate, { fields: { fw: "27" } }).connected, 27);
   assert.equal(firmwareCompatibility(candidate, { raw: "STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW fw=27" }).connected, 27);
+});
+
+test("PID map transmit is the firmware one-shot and capture watchdogs match firmware plus one margin", () => {
+  const load = EXPERIMENT_CATALOGUE.E_LOAD_PIDMAP;
+  assert.equal(load.variantKey, "PIDMAP_TX");
+  assert.equal(load.armCommand, "ARM_PIDMAP_TX");
+  assert.equal(load.readCommand, "READ_PIDMAP_TX");
+  assert.equal(load.repeats, false);
+  assert.equal(load.timeoutMs, 5000);
+  assert.equal(load.requiredFirmwareVersion, 27);
+  assert.equal(firmwareCompatibility(load, 26).supported, false);
+  assert.equal(firmwareCompatibility(load, 27).supported, true);
+  assert.equal(firmwareCompatibility(load, 30).supported, true);
+  const values = EXPERIMENT_CATALOGUE.G_READ_PID_VALUES;
+  assert.equal(values.repeats, false);
+  assert.equal(values.timeoutMs, 10000);
+  assert.equal(values.variantKey, "PID_VALUES");
+  assert.equal(CAPTURE_WATCHDOG_MARGIN_MS, 3000);
+  const margin = CAPTURE_WATCHDOG_MARGIN_MS;
+  const expectTimeout = {
+    "0E": 10000, A4: 10000, KOEO: 60000, KOEO_ALT: 60000, KOER: 240000,
+    LIVE: 180 * 60 * 1000, LIVE2: 180 * 60 * 1000, LIVE3: 180 * 60 * 1000, ALL: 180 * 60 * 1000,
+    CLR: 4000, CLEAR_A1: 4000, CLEAR_F4: 4000,
+    MEM: 10000, MEM_OFF0: 10000, MEM_SINGLE: 10000, MEM_PARITY: 10000,
+    OFF: 8000, PIDMAP_TX: 5000, PID_VALUES: 10000, ECU_STATUS: 10000,
+    PIDMAP: 10000, DMRMAP_TX: 10000, CHANGE_BAUD: 10000, STOP_PID_FLOW: 10000,
+  };
+  for (const [key, captureMs] of Object.entries(expectTimeout)) {
+    assert.equal(VARIANTS[key].timeoutMs, captureMs + margin, key);
+  }
+  const textFault = parseLine("FAULT reason=CART_INIT");
+  assert.equal(textFault.reason, 5);
+  assert.equal(textFault.name, "CART_INIT");
+  const named = parseLine("FAULT reason=5 name=CART_INIT");
+  assert.equal(named.reason, 5);
+  assert.equal(named.name, "CART_INIT");
+  assert.equal(parseLine("FAULT reason=HARDWARE_INIT no_transmit=1").reason, 20);
+  assert.equal(parseLine("FAULT reason=21 name=OUTPUT_QUEUE_ALLOC").reason, 21);
+  assert.equal(parseLine("FAULT reason=21 name=OUTPUT_QUEUE_ALLOC").name, "OUTPUT_QUEUE_ALLOC");
+  assert.equal(parseLine("FAULT reason=19 cause=RX_SILENCE no_auto_retry=1 DE=LOW").reason, 19);
+  assert.equal(parseLine("FAULT reason=19 cause=RX_SILENCE no_auto_retry=1 DE=LOW").name, "RX_SILENCE");
 });
 
 test("MEM_OFF0 requires firmware v28 after the frame 0 transition fix", () => {
