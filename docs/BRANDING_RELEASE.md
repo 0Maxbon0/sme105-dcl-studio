@@ -1,8 +1,8 @@
 # EscortScope — product identity and release
 
-**26 November 2026 · Android v2.3.1 (build 34) · ESP32 firmware v32 (`esp32dev_ble`)**
+**26 November 2026 · Android v2.3.2 (build 35) · ESP32 firmware v33 (`esp32dev_ble`)**
 
-Firmware v32 (`esp32dev_ble`) remains flashed and bench-verified on 26 November 2026 (DCL wires disconnected). EscortScope 2.3.1 (build 34) installs in place over 2.3.0 with all saved IndexedDB recordings retained, redesigning the Engineering Lab into an ordered 4-stage Field Experiment Queue (1–14) and moving Output State Check to Faults & Self-Tests. Vehicle ECU response on the car for the new v32 profiles remains unverified until vehicle testing. Android v2.2.1 (build 31) and firmware v30 remain historical.
+Firmware v33 (`esp32dev_ble`) is flashed and bench-verified on 26 November 2026 (DCL wires disconnected). EscortScope 2.3.2 (build 35) installs in place over 2.3.1 with all 166 pre-existing IndexedDB recordings retained, unblocking BLE/Wi-Fi telemetry (`usb_skipped` fix), updating the Engineering Lab Field Experiment Queue to 16 v33 discovery/probe steps (`01–16`), adding the `Non-zero / New only` PID Scan filter, fixing 60-slot DMR decoding across frames 12–15, and previewing candidate 10-bit 8061 A/D pairs on `DMR_RAM1`. Earlier car sessions on 26 November 2026 proved `PIDMAP_23`, `DMR_REG`, `DMR_RAM0`, `DMR_RAM1`, `DMRMAP`, and `KOEO_ALT` (`2594`); **vehicle ECU responses for `PID_SCAN_1..5` and `DMR_RAM2..3` remain unverified until vehicle testing.** Android v2.3.1 (build 34) / v32 and v2.2.1 (build 31) / v30 remain historical.
 
 EscortScope is an independent Ford Escort SME-105 / EEC-IV diagnostic research product made by Basita (بسيطة). Product-specific steel blue, a gauge icon and automotive layouts distinguish it from the company brand; original Basita typography, semantic colors, motion and sonic identity provide a consistent endorsement. The company identity is not replaced by the product and neither identity implies Ford affiliation.
 
@@ -44,6 +44,10 @@ Source fixes the one-shot PID-map command, capture watchdogs, retained-session p
 
 The ordinary offline readings library includes finished captures with saved PID samples and excludes explicitly failed, blocked, simulated and empty captures. Original engineering archives remain intact. Legacy captures missing sample counts are checked against the original CSV using the existing read-only index. Complete/Incomplete labels and filters describe review completion; an operator can mark an incomplete recording complete and undo that mark. The annotation is persisted separately from the original verdict, raw transcript and CSV, and does not authenticate the diagnosis. Android build 31 installed in place; actual phone validation retained all 135 captures, exposed 32 reviewable recordings (15 complete, 17 incomplete), and verified mark/undo with the original verdict unchanged. JavaScript: 326 passed, 3 skipped, no failures. No firmware change or vehicle test.
 
+
+## v2.3.2 — v33 255-PID scan queue, BLE usb_skipped fix, 60-slot DMR & A/D preview
+
+Android v2.3.2 / build 35 and ESP32 firmware v33 (`esp32dev_ble`) are bench-verified on 26 November 2026. Fixes BLE/Wi-Fi `usb_skipped` transport blocking in `controller.js`, unifies 8-char uppercase hex `boot_id` across `EVENT session=`, `TX_PAD`, `END`, and `RESUME`, clears per-session counters in `beginSession()`, updates the Lab Field Experiment Queue to steps `01–16` (`PID_SCAN_1..5`, `PIDMAP_23`, `DMR_RAM1..3`, `BOTH`, `ECU_STATUS`, `STOP_PID_FLOW`, `CLEAR_A1`, `CLEAR_F4`, `CHANGE_BAUD`, `GO_OFFLINE`), adds `Non-zero / New only` PID Scan filtering, fixes frames `12..15` DMR timing fallback (60/60 addresses), and renders candidate 10-bit 8061 A/D pairs for `DMR_RAM1`. Pre-flash 4 MB ESP32 backup, USB `fw=33 profile=BLE`, cert-verified `adb install -r` retaining 166 saved IndexedDB recordings, `TX2_BENCH`, zero-TX `LISTEN_9600` (`VALID`, `boot_id` match), `DMR_RAM1` 60-address / 29-pair inspector, Bluetooth off/on recovery, and `REBOOT` passed on the isolated bench (`0` uncaught exceptions).
 
 ## v2.3.1 — ordered Engineering Lab queue & moved Output State Check
 
