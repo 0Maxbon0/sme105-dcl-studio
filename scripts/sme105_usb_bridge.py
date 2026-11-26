@@ -33,8 +33,12 @@ COMMANDS = (
     "REQUEST_A4", "REQUEST_0E", "REQUEST_KOEO", "REQUEST_KOER",
     "REQUEST_LIVE", "REQUEST_LIVE2", "REQUEST_LIVE3", "REQUEST_ALL",
     "REQUEST_CLR", "REQUEST_OFF",
-    "REQUEST_ECU_STATUS", "REQUEST_PIDMAP", "REQUEST_DMRMAP",
-    "REQUEST_DMR", "REQUEST_BOTH",
+    "REQUEST_ECU_STATUS", "REQUEST_PIDMAP", "REQUEST_PIDMAP_ALT", "REQUEST_PIDMAP_23",
+    "REQUEST_DMRMAP", "REQUEST_DMRMAP_TX", "REQUEST_DMR", "REQUEST_DMR_REG",
+    "REQUEST_DMR_RAM0", "REQUEST_DMR_RAM1", "REQUEST_BOTH", "REQUEST_PIDMAP_TX",
+    "REQUEST_PID_VALUES", "REQUEST_MEM", "REQUEST_MEM_OFF0", "REQUEST_MEM_SINGLE",
+    "REQUEST_MEM_PARITY", "REQUEST_KOEO_ALT", "REQUEST_CLEAR_A1", "REQUEST_CLEAR_F4",
+    "REQUEST_CHANGE_BAUD", "REQUEST_STOP_PID_FLOW",
     "RMT_DUMP", "DE_BENCH", "STOP", "RESET_IDLE", "REBOOT", "EXIT",
 )
 CAR_TRANSMIT = frozenset((
@@ -42,8 +46,12 @@ CAR_TRANSMIT = frozenset((
     "REQUEST_A4", "REQUEST_0E", "REQUEST_KOEO", "REQUEST_KOER",
     "REQUEST_LIVE", "REQUEST_LIVE2", "REQUEST_LIVE3", "REQUEST_ALL",
     "REQUEST_CLR", "REQUEST_OFF",
-    "REQUEST_ECU_STATUS", "REQUEST_PIDMAP", "REQUEST_DMRMAP",
-    "REQUEST_DMR", "REQUEST_BOTH",
+    "REQUEST_ECU_STATUS", "REQUEST_PIDMAP", "REQUEST_PIDMAP_ALT", "REQUEST_PIDMAP_23",
+    "REQUEST_DMRMAP", "REQUEST_DMRMAP_TX", "REQUEST_DMR", "REQUEST_DMR_REG",
+    "REQUEST_DMR_RAM0", "REQUEST_DMR_RAM1", "REQUEST_BOTH", "REQUEST_PIDMAP_TX",
+    "REQUEST_PID_VALUES", "REQUEST_MEM", "REQUEST_MEM_OFF0", "REQUEST_MEM_SINGLE",
+    "REQUEST_MEM_PARITY", "REQUEST_KOEO_ALT", "REQUEST_CLEAR_A1", "REQUEST_CLEAR_F4",
+    "REQUEST_CHANGE_BAUD", "REQUEST_STOP_PID_FLOW",
 ))
 WIRE_COMMANDS = frozenset((
     "HELLO", "HELP", "PINS", "STATUS", "BLE_STATUS", "TX2_BENCH", "LISTEN_9600", "OBSERVE",
@@ -52,7 +60,16 @@ WIRE_COMMANDS = frozenset((
     "ARM_LIVE3", "READ_LIVE3", "ARM_ALL", "READ_ALL", "ARM_CLR", "READ_CLR",
     "ARM_OFF", "READ_OFF",
     "ARM_ECU_STATUS", "READ_ECU_STATUS", "ARM_PIDMAP", "READ_PIDMAP",
-    "ARM_DMRMAP", "READ_DMRMAP", "ARM_DMR", "READ_DMR", "ARM_BOTH", "READ_BOTH",
+    "ARM_PIDMAP_ALT", "READ_PIDMAP_ALT", "ARM_PIDMAP_23", "READ_PIDMAP_23",
+    "ARM_DMRMAP", "READ_DMRMAP", "ARM_DMRMAP_TX", "READ_DMRMAP_TX",
+    "ARM_DMR", "READ_DMR", "ARM_DMR_REG", "READ_DMR_REG",
+    "ARM_DMR_RAM0", "READ_DMR_RAM0", "ARM_DMR_RAM1", "READ_DMR_RAM1",
+    "ARM_BOTH", "READ_BOTH", "ARM_PIDMAP_TX", "READ_PIDMAP_TX",
+    "ARM_PID_VALUES", "READ_PID_VALUES", "ARM_MEM", "READ_MEM",
+    "ARM_MEM_OFF0", "READ_MEM_OFF0", "ARM_MEM_SINGLE", "READ_MEM_SINGLE",
+    "ARM_MEM_PARITY", "READ_MEM_PARITY", "ARM_KOEO_ALT", "READ_KOEO_ALT",
+    "ARM_CLEAR_A1", "READ_CLEAR_A1", "ARM_CLEAR_F4", "READ_CLEAR_F4",
+    "ARM_CHANGE_BAUD", "READ_CHANGE_BAUD", "ARM_STOP_PID_FLOW", "READ_STOP_PID_FLOW",
     "RMT_DUMP", "DE_BENCH", "STOP", "RESET_IDLE", "REBOOT",
 ))
 # Firmware faultAllowsRearm: idle, BAD_IDLE, handshake failures, CART_INIT,
@@ -75,6 +92,23 @@ REQUEST_WORDS = {
     "DMRMAP": ("01B0", "FF5F", "242E", "00A0"),
     "DMR": ("01B0", "FF5F", "22C6", "00A0"),
     "BOTH": ("01B0", "FF5F", "271E", "00A0"),
+    "PIDMAP_ALT": ("01B0", "FF5F", "004E", "00A0"),
+    "PIDMAP_23": ("01B0", "FF5F", "235E", "00A0"),
+    "DMRMAP_TX": ("01B0", "FF5F", "42A6", "00A0"),
+    "PIDMAP_TX": ("01B0", "FF5F", "4196", "00A0"),
+    "PID_VALUES": ("01B0", "FF5F", "21F6", "00A0"),
+    "DMR_REG": ("01B0", "FF5F", "42A6", "00A0"),
+    "DMR_RAM0": ("01B0", "FF5F", "42A6", "00A0"),
+    "DMR_RAM1": ("01B0", "FF5F", "42A6", "00A0"),
+    "MEM": ("01B0", "FF5F", "42F3", "00A0"),
+    "MEM_OFF0": ("01B0", "FF5F", "42F3", "00A0"),
+    "MEM_SINGLE": ("01B0", "FF5F", "42F3", "00A0"),
+    "MEM_PARITY": ("01B0", "FF5F", "42F3", "00A0"),
+    "KOEO_ALT": ("01B0", "FF5F", "2594", "00A0"),
+    "CLEAR_A1": ("01B0", "FF5F", "01A1", "00A0"),
+    "CLEAR_F4": ("01B0", "FF5F", "01F4", "00A0"),
+    "CHANGE_BAUD": ("01B0", "FF5F", "8174", "00A0"),
+    "STOP_PID_FLOW": ("01B0", "FF5F", "411E", "00A0"),
 }
 SOURCE_WORDS = "01B0 FF5F 26A4 00A0"
 V5_GPIO17_WORDS = "6DCC 29E9 6C3C 9847"
@@ -85,7 +119,7 @@ HELLO_REPLY = b"HELLO SME105_USB_BRIDGE_V1 protocol=1 usb_baud=115200 no_auto_tx
 PINS_REPLY = (b"PINS ro16=GPIO16_UART1 de18=GPIO18_RMT2..5 "
               b"di17=GPIO17_UART2_TX+PAD_RX no_arbitrary_tx=1")
 ARM_EVENT = re.compile(
-    rb"^EVENT read_armed variant=(A4|0E|KOEO|KOER|LIVE3|LIVE2|LIVE|ALL|CLR|OFF|ECU_STATUS|PIDMAP|DMRMAP|DMR|BOTH) valid_ms=15000 no_tx_yet=1$"
+    rb"^EVENT read_armed variant=([A-Z0-9_]+) valid_ms=15000 no_tx_yet=1$"
 )
 TX2_BENCH_TIMEOUT = 15.0
 TX2_REF = re.compile(
@@ -959,10 +993,6 @@ class BridgeClient:
             self.wait_end(timeout)
 
     def execute(self, command: str, authorize: Callable[[str], bool]) -> None:
-        if command in {"REQUEST_MEM", "ARM_MEM", "READ_MEM"}:
-            raise BridgeError(
-                "REQUEST_MEM is deferred pending protocol validation: target address map unverified for SME-105 and parity byte 93 differs from generic rule (2293)"
-            )
         if command not in COMMANDS:
             raise BridgeError("unknown menu command")
         if command == "EXIT":
@@ -1143,7 +1173,11 @@ def menu(display: Callable[[str], None] = print) -> None:
             "REQUEST_A4 | REQUEST_0E | REQUEST_KOEO | REQUEST_KOER | REQUEST_LIVE | "
             "REQUEST_LIVE2 | REQUEST_LIVE3 | REQUEST_ALL | REQUEST_CLR | "
             "REQUEST_OFF | REQUEST_ECU_STATUS | REQUEST_PIDMAP | REQUEST_DMRMAP | "
-            "REQUEST_DMR | REQUEST_BOTH | RMT_DUMP | DE_BENCH | STOP | RESET_IDLE | REBOOT | EXIT")
+            "REQUEST_DMR | REQUEST_DMR_REG | REQUEST_DMR_RAM0 | REQUEST_DMR_RAM1 | REQUEST_BOTH | "
+            "REQUEST_PIDMAP_ALT | REQUEST_PIDMAP_23 | REQUEST_PIDMAP_TX | REQUEST_PID_VALUES | "
+            "REQUEST_DMRMAP_TX | REQUEST_MEM | REQUEST_MEM_OFF0 | REQUEST_MEM_SINGLE | REQUEST_MEM_PARITY | "
+            "REQUEST_KOEO_ALT | REQUEST_CLEAR_A1 | REQUEST_CLEAR_F4 | REQUEST_CHANGE_BAUD | "
+            "REQUEST_STOP_PID_FLOW | RMT_DUMP | DE_BENCH | STOP | RESET_IDLE | REBOOT | EXIT")
     display("TX2_BENCH is local GPIO17 pad/RMT preflight with DE LOW. "
             "LISTEN is RX-only. OBSERVE uses active 2400-baud handshake; "
             "REQUEST needs ARM and a separately approved READ.")
@@ -1216,9 +1250,6 @@ def main(argv: list[str] | None = None,
                     break
                 if command == "EXIT":
                     break
-                if command in {"REQUEST_MEM", "ARM_MEM", "READ_MEM"}:
-                    display("DENIED: REQUEST_MEM is deferred pending protocol validation: target address map unverified for SME-105 and parity byte 93 differs from generic rule (2293)")
-                    continue
                 if command not in COMMANDS:
                     display("Unrecognized command. " + ", ".join(COMMANDS))
                     continue

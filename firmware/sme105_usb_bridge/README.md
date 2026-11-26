@@ -1,6 +1,8 @@
 # SME-105 Ford DCL: one-image interactive USB + Wi-Fi bridge (engineering candidate)
 
-> **26 November 2026 — v31 source:** Fault lines that were text-only (`CART_INIT`, `HARDWARE_INIT`, `OUTPUT_QUEUE_ALLOC`) now emit the numeric Fault code plus a `name=` token. `LISTEN_9600` uses session id 30 so it is not reported as a live PID-map session. **This image has not been flashed.** The v30 note below is the last physically verified build.
+> **26 November 2026 — current source:** Android app v2.3.0 / build 33 and firmware v32.
+>
+> **26 November 2026 — v32 source:** Adds fixed read-only PID-map mode 23 and three bounded DMR window maps. STATUS now includes unique `profile=` and `ble_auth=` fields; BLE `AUTH BLE` is idempotent. `LISTEN_9600` remains variant 30 and the existing 0..30 IDs are unchanged. **This image has not been flashed.** The v30 note below is the last physically verified build.
 
 
 > **25 November 2026 — v30 (historical, last flashed BLE image):** BLE output queue capacity increased to 8 KiB with a 6 KiB bounded TX2 bench report reservation; Wi-Fi retains its existing 16 KiB queue. BLE allocation occurs once at startup and fails closed. Both profiles compiled; the BLE image was flashed to the physical bridge, verified and exercised from Android on an isolated bench. TX2 passed and initial DCL transmission occurred, but no vehicle ECU response was tested. The following v29 deployment note is historical.
@@ -481,6 +483,10 @@ witness. Names identify experimental wire profiles, not confirmed ECU support.
 | 27 | `ARM_MEM_OFF0` / `READ_MEM_OFF0` | `42F3`, then `22D3`; offsets 0–15 in IW2/frame schedule, hard 10s limit. |
 | 28 | `ARM_MEM_SINGLE` / `READ_MEM_SINGLE` | `01B0 FF5F 42F3 00A0` only; no continuation, 10s raw capture. |
 | 29 | `ARM_MEM_PARITY` / `READ_MEM_PARITY` | `42F3`, then generic-parity continuation `2293` and offsets 1–15; hard 10s limit. |
+| 31 | `ARM_PIDMAP_23` / `READ_PIDMAP_23` | `01B0 FF5F 235E 00A0`; single-shot mode 23 stored PID-map read, hard 10s capture. |
+| 32 | `ARM_DMR_REG` / `READ_DMR_REG` | `42A6` map load; offsets `10..4B` (4/frame, frames 1..15); then `22C6 00A0`, base `0000`; hard 10s. |
+| 33 | `ARM_DMR_RAM0` / `READ_DMR_RAM0` | `42A6` map load; offsets `01..3C`; then `22C6 0820`, base `0080`; hard 10s. |
+| 34 | `ARM_DMR_RAM1` / `READ_DMR_RAM1` | `42A6` map load; offsets `01..3C`; then `22C6 10B0`, base `0100`; hard 10s. |
 
 All four MEM profiles use the normal bounded CART session and raw `RX`/`RXB`
 capture. `MEM` tests the published `22D3` continuation and offsets 1–15;
@@ -655,3 +661,10 @@ candidate: build success is not car safety validation. Do not upload to
 hardware or transmit to the vehicle without the owner's separate explicit
 authorization and an electrical validation plan. The old one-shot firmware
 and all existing captures remain unmodified by this directory.
+
+
+### v32 read-only DMR window maps
+
+`DMR_REG`, `DMR_RAM0`, and `DMR_RAM1` reuse the verified multi-column extra-word ISR path: frame 0 is skipped, each map offset gets an individual DE gate and GPIO17 pad witness, and four columns are scheduled at 2.5ms spacing in frames 1..15. Every DMR window stops at the fixed 10-second capture limit without a live-data extension. The map bytes are compile-time fixed; there is no host-supplied DCL payload.
+
+`PIDMAP_23` sends the corrected mode word `23 5E` (vertical parity checked at compile time). The older `PIDMAP` literal `00 5E` remains unchanged as its separate historical candidate.

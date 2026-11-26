@@ -317,6 +317,14 @@ class BridgeEvidenceTests(unittest.TestCase):
             with self.subTest(bad=bad[:45]), self.assertRaises(bridge.BridgeError):
                 bridge.parse_status(bad.rstrip(b"\n"))
 
+    def test_status_accepts_unique_profile_and_ble_auth_fields(self):
+        line = GOOD_STATUS.rstrip(b"\n") + b" profile=BLE ble_auth=1 fw=32"
+        parsed = bridge.parse_status(line)
+        self.assertEqual(parsed.field("profile"), "BLE")
+        self.assertEqual(parsed.field("ble_auth"), "1")
+        with self.assertRaisesRegex(bridge.BridgeError, "duplicate"):
+            bridge.parse_status(line + b" profile=WIFI")
+
 
 class BridgeTerminalTests(unittest.TestCase):
     def setUp(self):
@@ -376,7 +384,7 @@ class BridgeTerminalTests(unittest.TestCase):
         self.assertIn("REQUEST_A4", bridge.CAR_TRANSMIT)
         self.assertIn("REQUEST_KOER", bridge.CAR_TRANSMIT)
         self.assertIn("REQUEST_CLR", bridge.CAR_TRANSMIT)
-        self.assertNotIn("REQUEST_MEM", bridge.CAR_TRANSMIT)
+        self.assertIn("REQUEST_MEM", bridge.CAR_TRANSMIT)
         self.assertIn("REQUEST_LIVE3", bridge.CAR_TRANSMIT)
         self.assertIn("REQUEST_ECU_STATUS", bridge.CAR_TRANSMIT)
         self.assertIn("REQUEST_PIDMAP", bridge.CAR_TRANSMIT)
@@ -389,6 +397,8 @@ class BridgeTerminalTests(unittest.TestCase):
             "REQUEST_KOER", "REQUEST_LIVE3", "REQUEST_CLR",
             "REQUEST_ECU_STATUS", "REQUEST_PIDMAP", "REQUEST_DMRMAP",
             "REQUEST_DMR", "REQUEST_BOTH",
+            "REQUEST_PIDMAP_ALT", "REQUEST_PIDMAP_23", "REQUEST_DMR_REG",
+            "REQUEST_DMR_RAM0", "REQUEST_DMR_RAM1", "REQUEST_MEM",
         )
         for variant_cmd in test_variants:
             with self.subTest(variant=variant_cmd):
@@ -596,27 +606,6 @@ class BridgeTerminalTests(unittest.TestCase):
         self.assertNotIn(b"READ_A4\n", port.writes)
         self.assertTrue(client._uncertain_tx)
         self.assertTrue(any("READ was not sent" in message and "reconnect" in message for message in output))
-        client.close()
-
-    def test_mem_commands_are_deferred_without_serial_transmission(self):
-        menu_lines = []
-        bridge.menu(menu_lines.append)
-        self.assertFalse(any("REQUEST_MEM" in line for line in menu_lines))
-
-        port = FakePort()
-        client, _, _ = self.start_client(port)
-        initial_writes = list(port.writes)
-        reason = (
-            "REQUEST_MEM is deferred pending protocol validation: target address map unverified for SME-105 "
-            "and parity byte 93 differs from generic rule (2293)"
-        )
-        for command in ("REQUEST_MEM", "ARM_MEM", "READ_MEM"):
-            with self.subTest(command=command):
-                with self.assertRaisesRegex(bridge.BridgeError, "deferred pending protocol validation") as raised:
-                    client.execute(command, lambda _: self.fail("deferred MEM must not request authorization"))
-                self.assertEqual(str(raised.exception), reason)
-        self.assertEqual(port.writes, initial_writes)
-        self.assertFalse(any(write in port.writes[len(initial_writes):] for write in (b"ARM_MEM\n", b"READ_MEM\n")))
         client.close()
 
     def test_reported_gpio17_mismatch_locks_future_transmission(self):
@@ -834,46 +823,17 @@ class BridgeTerminalTests(unittest.TestCase):
         client.stop()
         client.close()
 
-    def test_mem_commands_consistently_deferred_and_non_sendable(self):
-        self.assertNotIn("REQUEST_MEM", bridge.COMMANDS)
-        self.assertNotIn("REQUEST_MEM", bridge.CAR_TRANSMIT)
-        self.assertNotIn("ARM_MEM", bridge.WIRE_COMMANDS)
-        self.assertNotIn("READ_MEM", bridge.WIRE_COMMANDS)
-
-    def test_mem_commands_rejected_with_bridge_error_and_no_serial_writes(self):
-        port = FakePort()
-        client, _, _ = self.start_client(port)
-        for cmd in ("REQUEST_MEM", "ARM_MEM", "READ_MEM"):
-            with self.subTest(command=cmd):
-                with self.assertRaises(bridge.BridgeError) as ctx:
-                    client.execute(cmd, lambda _: True)
-                self.assertIn("deferred pending protocol validation", str(ctx.exception))
-        self.assertFalse(any(b"MEM" in w for w in port.writes))
-        client.stop()
-        client.close()
-
-    def test_main_cli_argument_parser_rejects_request_mem(self):
-        with patch("sys.stderr", io.StringIO()):
-            with self.assertRaises(SystemExit):
-                bridge.main(
-                    ["--port", "FAKE", "--command", "REQUEST_MEM"],
-                    input_fn=lambda _: "NOT_USED",
-                    display=lambda _: None,
-                )
-
-    def test_interactive_cli_explains_mem_deferral_without_transmitting(self):
-        port = FakePort()
-        output = []
-        inputs = iter(("REQUEST_MEM", "ARM_MEM", "READ_MEM", "EXIT"))
-        with patch.object(bridge.serial, "Serial", return_value=port):
-            code = bridge.main(
-                ["--port", "FAKE", "--output-dir", str(self.folder), "--startup-seconds", "0"],
-                input_fn=lambda _: next(inputs),
-                display=output.append,
-            )
-        self.assertEqual(code, 0)
-        self.assertTrue(any("REQUEST_MEM is deferred pending protocol validation" in msg for msg in output))
-        self.assertFalse(any(b"MEM" in w for w in port.writes))
+    def test_all_firmware_v32_named_profiles_are_cli_and_wire_reachable(self):
+        names = ("ECU_STATUS", "PIDMAP", "PIDMAP_ALT", "PIDMAP_23", "PIDMAP_TX",
+                 "PID_VALUES", "DMRMAP", "DMRMAP_TX", "DMR", "BOTH", "DMR_REG",
+                 "DMR_RAM0", "DMR_RAM1", "MEM_OFF0", "MEM_SINGLE", "MEM_PARITY",
+                 "KOEO_ALT", "CLEAR_A1", "CLEAR_F4", "CHANGE_BAUD", "STOP_PID_FLOW", "MEM")
+        for name in names:
+            with self.subTest(profile=name):
+                self.assertIn(f"REQUEST_{name}", bridge.COMMANDS)
+                self.assertIn(f"REQUEST_{name}", bridge.CAR_TRANSMIT)
+                self.assertIn(f"ARM_{name}", bridge.WIRE_COMMANDS)
+                self.assertIn(f"READ_{name}", bridge.WIRE_COMMANDS)
 
 
 

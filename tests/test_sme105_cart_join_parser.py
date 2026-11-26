@@ -29,6 +29,7 @@ HARNESS = r"""
 #define IRAM_ATTR
 #define DRAM_ATTR
 #include "live_all_map.h"
+#include "dmr_map.h"
 enum Stage : uint8_t { IDLE, QUIET, ECHO_TX, ACK_WAIT, GO_TX,
                        CART_PASSIVE, CART_READ, FINISHING, FAULTED };
 enum Fault : uint8_t { NO_FAULT, BAD_IDLE, HSK_TX, HSK_TIMEOUT, HSK_ACK,

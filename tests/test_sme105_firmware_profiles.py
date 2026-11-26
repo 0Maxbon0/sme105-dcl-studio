@@ -40,6 +40,10 @@ PROFILES = {
     "MEM_OFF0": (27, "kVariantMemOff0", "42F3", True),
     "MEM_SINGLE": (28, "kVariantMemSingle", "42F3", False),
     "MEM_PARITY": (29, "kVariantMemGenericParity", "42F3", True),
+    "PIDMAP_23": (31, "kVariantPidMap23", "235E", False),
+    "DMR_REG": (32, "kVariantDmrReg", "42A6", True),
+    "DMR_RAM0": (33, "kVariantDmrRam0", "42A6", True),
+    "DMR_RAM1": (34, "kVariantDmrRam1", "42A6", True),
 }
 
 
@@ -98,9 +102,9 @@ class FirmwareProfileTests(unittest.TestCase):
 
     def test_all_profile_ids_and_arm_read_dispatch(self) -> None:
         # IDs 3 and 4 are not CART_READ profiles; LISTEN/OBSERVE use separate
-        # kinds under CART_PASSIVE. Request profile IDs span 0 through 29.
+        # kinds under CART_PASSIVE. New profiles extend the stable ID table.
         self.assertEqual({profile[0] for profile in PROFILES.values()},
-                         set(range(30)) - {3, 4})
+                         (set(range(35)) - {3, 4, 30}))
         for name, (variant_id, variant, _word, _repeating) in PROFILES.items():
             with self.subTest(profile=name):
                 self.assertRegex(SOURCE, rf"\b{variant}\s*=\s*{variant_id}\b")
@@ -134,6 +138,41 @@ class FirmwareProfileTests(unittest.TestCase):
         self.assertIn("kVariantPidMapTx) && isRequestVariant(kVariantPidValues)", SOURCE)
         self.assertIn("!isRepeating(kVariantPidMapTx) && !isRepeating(kVariantPidValues)", SOURCE)
 
+    def test_pidmap23_and_dmr_maps_keep_exact_fixed_read_only_schedules(self) -> None:
+        self.assertIn("static_assert(parity(0x23, 0x0E) == 0x5E", SOURCE)
+        self.assertIn("CmdWord{0x23,0x5E}", SOURCE)
+        self.assertIn("constexpr uint8_t kVariantPidMap23 = 31, kVariantDmrReg = 32", SOURCE)
+        self.assertIn("kVariantDmrRam0 == 33 && kVariantDmrRam1 == 34", SOURCE)
+        header = (ROOT / "firmware/sme105_usb_bridge/dmr_map.h").read_text()
+        self.assertIn("kDmrMapWords = kDmrMapColumns * kDmrMapFrames", header)
+        self.assertIn("dmrOffset(0, 15, 3) == 0x4B", header)
+        self.assertIn("dmrOffset(1, 15, 3) == 0x3C", header)
+        self.assertIn("kDmrMapWords == 60", SOURCE)
+        self.assertIn("dmrMapFrame(index)", SOURCE)
+        self.assertIn("return dpsBlocks == 0 ? CmdWord{0x42, 0xA6} : CmdWord{0x22, 0xC6};", SOURCE)
+        self.assertIn("extraColumn + 1 < kDmrMapColumns", SOURCE)
+        self.assertIn("!isDmrWindowVariant(variant)", SOURCE)
+        self.assertIn("isDmrWindowVariant(variant) ? offsetWord(dmrOffset", SOURCE)
+        self.assertIn('"EVENT dmr_map profile=%s sent=%u verified=%u offsets=%u', SOURCE)
+
+    def test_dmr_map_rollover_fails_closed_and_batches_rx(self) -> None:
+        header = source_function("void IRAM_ATTR onFrameHeader(uint8_t id)")
+        self.assertIn("isDmrWindowVariant(variant) && dpsBlocks == 1", header)
+        self.assertIn("pidWordsStarted != kDmrMapWords || pidWordsVerified != kDmrMapWords", header)
+        flush = source_function("void flushRaw(bool allowDrop = false)")
+        self.assertIn("variant == kVariantAllLive || isDmrWindowVariant(variant)", flush)
+
+    def test_status_profile_auth_fields_and_ble_auth_are_idempotent(self) -> None:
+        status = source_function("void printStatus()")
+        self.assertIn('F(" profile=BLE")', status)
+        self.assertIn('F(" profile=WIFI")', status)
+        self.assertIn("remoteIsBle && tcpAuthenticated ? 1 : 0", status)
+        ble = source_function("void processBleLine(char* line)")
+        self.assertIn('tcpAuthenticated && remoteIsBle && !strcmp(line, "AUTH BLE")', ble)
+        self.assertIn('F("AUTH OK retained=1 transport=BLE\\n")', ble)
+        self.assertIn('F("AUTH OK transport=BLE\\n")', ble)
+        self.assertIn("DENIED unknown_or_unsafe_command", SOURCE[SOURCE.index("void processBleLine(char* line)"):])
+
     def test_mem_profiles_select_offset_continuation_and_timeout_hypotheses(self) -> None:
         for name, variant_id, variant in (
             ("MEM", 10, "kVariantMem"),
@@ -152,7 +191,7 @@ class FirmwareProfileTests(unittest.TestCase):
         self.assertIn("index == 0 && variant == kVariantMemOff0 && memMapFrame(index)", SOURCE)
         self.assertIn("offsetWord(0).first == 0x00 && offsetWord(0).second == 0xA0", SOURCE)
         self.assertIn("isMemMapVariant(variant) ? offsetWord(frame)", SOURCE)
-        self.assertIn("isMemVariant(variant) ? kMemCaptureMs", SOURCE)
+        self.assertIn("(isMemVariant(variant) || isDmrWindowVariant(variant)) ? kMemCaptureMs", SOURCE)
         self.assertIn("kMemCaptureMs = 10000", SOURCE)
         self.assertIn("repeatDps && !isMemVariant(variant)", SOURCE)
         active_loop = SOURCE[SOURCE.index("void pollActive()"):SOURCE.index("void reportEnd()")]
@@ -161,7 +200,7 @@ class FirmwareProfileTests(unittest.TestCase):
         self.assertIn("!isRepeating(kVariantMemSingle)", SOURCE)
 
     def test_mem_off0_is_explicitly_bench_tested_and_preserves_current_version(self) -> None:
-        self.assertIn("kUsbInstalledBuildVersion = 31", SOURCE)
+        self.assertIn("kUsbInstalledBuildVersion = 32", SOURCE)
         self.assertRegex(SOURCE, r"\bkVariantMemOff0\s*=\s*27\b")
         self.assertEqual(SOURCE.count("MEM_OFF0 adds offset 0 (bench-tested only)"), 2)
 
@@ -356,7 +395,12 @@ class MemMapSyntheticTests(unittest.TestCase):
             r"constexpr uint32_t kUsbInstalledBuildVersion = (\d+)", SOURCE
         )
         self.assertIsNotNone(installed_version)
-        self.assertEqual(f"fw={installed_version.group(1)}", "fw=31")
+        self.assertEqual(f"fw={installed_version.group(1)}", "fw=32")
+        self.assertIn('F(" profile=BLE")', status)
+        self.assertIn('F(" profile=WIFI")', status)
+        self.assertIn('F(" ble_auth=")', status)
+        self.assertEqual(status.count('F(" profile='), 2)
+        self.assertEqual(status.count('F(" ble_auth='), 1)
         self.assertIn("void IRAM_ATTR uart1ISR(void*)", SOURCE)
         self.assertTrue(
             '"RXB t_us=%lu seq_start=%lu data="' in SOURCE

@@ -1,0 +1,259 @@
+{
+  "dmr": {
+    "profile": "DMR_REG",
+    "blocks": [
+      {
+        "frames": [
+          {
+            "frameId": 0,
+            "words": [
+              {
+                "slot": 0,
+                "firstByte": 0,
+                "secondByte": 160
+              },
+              {
+                "slot": 1,
+                "firstByte": 1,
+                "secondByte": 176
+              }
+            ]
+          },
+          {
+            "frameId": 1,
+            "words": [
+              {
+                "slot": 0,
+                "firstByte": 1,
+                "secondByte": 161
+              },
+              {
+                "slot": 1,
+                "firstByte": 255,
+                "secondByte": 95
+              },
+              {
+                "slot": 2,
+                "firstByte": 18,
+                "secondByte": 144
+              },
+              {
+                "slot": 3,
+                "firstByte": 68,
+                "secondByte": 0
+              }
+            ]
+          },
+          {
+            "frameId": 2,
+            "words": [
+              {
+                "slot": 0,
+                "firstByte": 2,
+                "secondByte": 162
+              },
+              {
+                "slot": 1,
+                "firstByte": 34,
+                "secondByte": 198
+              }
+            ]
+          },
+          {
+            "frameId": 3,
+            "words": [
+              {
+                "slot": 0,
+                "firstByte": 3,
+                "secondByte": 163
+              },
+              {
+                "slot": 1,
+                "firstByte": 0,
+                "secondByte": 160
+              }
+            ]
+          },
+          {
+            "frameId": 4,
+            "words": [
+              {
+                "slot": 0,
+                "firstByte": 4,
+                "secondByte": 164
+              },
+              {
+                "slot": 1,
+                "firstByte": 34,
+                "secondByte": 160
+              }
+            ]
+          },
+          {
+            "frameId": 8,
+            "words": [
+              {
+                "slot": 0,
+                "firstByte": 8,
+                "secondByte": 168
+              },
+              {
+                "slot": 1,
+                "firstByte": 16,
+                "secondByte": 176
+              }
+            ]
+          },
+          {
+            "frameId": 9,
+            "words": [
+              {
+                "slot": 0,
+                "firstByte": 9,
+                "secondByte": 169
+              },
+              {
+                "slot": 1,
+                "firstByte": 0,
+                "secondByte": 160
+              }
+            ]
+          },
+          {
+            "frameId": 1,
+            "words": [
+              {
+                "slot": 0,
+                "firstByte": 1,
+                "secondByte": 176
+              },
+              {
+                "slot": 1,
+                "firstByte": 255,
+                "secondByte": 95
+              },
+              {
+                "slot": 2,
+                "firstByte": 52,
+                "secondByte": 208
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "pidmap": {
+    "blocks": [
+      {
+        "frames": [
+          {
+            "frameId": 0,
+            "words": [
+              {
+                "slot": 0,
+                "firstByte": 0,
+                "secondByte": 160
+              },
+              {
+                "slot": 1,
+                "firstByte": 1,
+                "secondByte": 176
+              }
+            ]
+          },
+          {
+            "frameId": 1,
+            "words": [
+              {
+                "slot": 0,
+                "firstByte": 1,
+                "secondByte": 161
+              },
+              {
+                "slot": 1,
+                "firstByte": 255,
+                "secondByte": 95
+              }
+            ]
+          },
+          {
+            "frameId": 2,
+            "words": [
+              {
+                "slot": 0,
+                "firstByte": 2,
+                "secondByte": 162
+              },
+              {
+                "slot": 1,
+                "firstByte": 35,
+                "secondByte": 94
+              }
+            ]
+          },
+          {
+            "frameId": 3,
+            "words": [
+              {
+                "slot": 0,
+                "firstByte": 3,
+                "secondByte": 163
+              },
+              {
+                "slot": 1,
+                "firstByte": 0,
+                "secondByte": 160
+              }
+            ]
+          },
+          {
+            "frameId": 4,
+            "words": [
+              {
+                "slot": 0,
+                "firstByte": 4,
+                "secondByte": 164
+              },
+              {
+                "slot": 1,
+                "firstByte": 35,
+                "secondByte": 144
+              }
+            ]
+          },
+          {
+            "frameId": 5,
+            "words": [
+              {
+                "slot": 0,
+                "firstByte": 5,
+                "secondByte": 165
+              },
+              {
+                "slot": 1,
+                "firstByte": 0,
+                "secondByte": 160
+              },
+              {
+                "slot": 4,
+                "firstByte": 1,
+                "secondByte": 176
+              },
+              {
+                "slot": 5,
+                "firstByte": 64,
+                "secondByte": 224
+              },
+              {
+                "slot": 6,
+                "firstByte": 200,
+                "secondByte": 224
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
