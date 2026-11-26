@@ -827,7 +827,7 @@ class BridgeTerminalTests(unittest.TestCase):
         names = ("ECU_STATUS", "PIDMAP", "PIDMAP_ALT", "PIDMAP_23", "PIDMAP_TX",
                  "PID_VALUES", "DMRMAP", "DMRMAP_TX", "DMR", "BOTH", "DMR_REG",
                  "DMR_RAM0", "DMR_RAM1", "DMR_RAM2", "DMR_RAM3",
-                 "PID_SCAN_1", "PID_SCAN_2", "PID_SCAN_3", "PID_SCAN_4", "PID_SCAN_5",
+                 "PID_SCAN_1", "PID_SCAN_2", "PID_SCAN_3", "PID_SCAN_4", "PID_SCAN_5", "PID_SCAN_NEW",
                  "MEM_OFF0", "MEM_SINGLE", "MEM_PARITY",
                  "KOEO_ALT", "CLEAR_A1", "CLEAR_F4", "CHANGE_BAUD", "STOP_PID_FLOW", "MEM")
         for name in names:

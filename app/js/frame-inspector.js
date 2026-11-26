@@ -66,9 +66,15 @@ function validHeaderAt(events, index) {
   if (events[index]?.byte !== 0 || events[index + 1]?.byte !== 0 || index + 3 >= events.length) return null;
   const quartet = events.slice(index, index + 4);
   const gaps = quartet.slice(1).map((event, offset) => event.t_us - quartet[offset].t_us);
-  if (gaps.some((gap) => gap < 0 || gap > 3500)) return null;
+  if (gaps.some((gap) => gap < 0)) return null;
+  if (gaps.every((gap) => Number.isFinite(gap))) {
+    if (Math.abs(gaps[0] - 1042) > 300) return null;
+    if (Math.abs(gaps[1] - 1458) > 350 && Math.abs(gaps[1] - 1042) > 350) return null;
+    if (Math.abs(gaps[2] - 1042) > 300) return null;
+  }
   const data = quartet[2].byte;
   const parity = quartet[3].byte;
+  if (!isValidWord(data, parity)) return null;
   return {
     start: index,
     end: index + 4,
@@ -76,7 +82,7 @@ function validHeaderAt(events, index) {
     frameId: parity & 0x0f,
     data,
     parity,
-    parityValid: isValidWord(data, parity),
+    parityValid: true,
     rawBytes: quartet.map((event) => event.byte),
   };
 }

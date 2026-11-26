@@ -156,6 +156,25 @@ test("uint32 timestamp rollover is expanded before calculating frame cadence", (
   assert.equal(result.errors.length, 0);
 });
 
+test("0A 00 followed by 00 A0 across a 1458 us word boundary is NOT treated as a frame sync", () => {
+  const lines = [];
+  // Real Frame 8 header at t=10000 (+1042, +2500, +3542)
+  const id8 = 8;
+  lines.push(rx(10000, 0x00), rx(11042, 0x00), rx(12500, id8), rx(13542, dclVParityByte(id8, id8)));
+  // IW1 mode 0x21 + IW2..IW4 data words containing 0A 00 followed by 00 A0 at +1458 us word gap, then 00 A0!
+  lines.push(rx(15000, 0x21), rx(16042, dclVParityByte(0x21, id8)));
+  lines.push(rx(17500, 0x0A), rx(18542, 0x00));
+  lines.push(rx(20000, 0x00), rx(21042, 0xA0));
+  lines.push(rx(22500, 0x00), rx(23542, 0xA0));
+  // Real Frame 9 header at t=32500
+  const id9 = 9;
+  lines.push(rx(32500, 0x00), rx(33542, 0x00), rx(35000, id9), rx(36042, dclVParityByte(id9, id9)));
+  const result = parseRawTranscript(lines);
+  assert.equal(result.frames.length, 2);
+  assert.deepEqual(result.frames.map((frame) => frame.frameId), [8, 9]);
+  assert.equal(result.frames[0].words.length, 5);
+});
+
 test("MEM analyzer groups full 16-ID cycles and finds static, changing, and supplied counter pattern", () => {
   const pattern = ["19", "14", "0F", "0A", "05", "FF", "FA", "F5", "F0"];
   const frames = makeCycles(10, (cycle, frameId) => {
