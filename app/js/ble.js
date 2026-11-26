@@ -10,10 +10,45 @@ export function bluetoothAvailable() {
   return (typeof navigator !== "undefined" && !!navigator.bluetooth) || nativeAndroid();
 }
 
+/** Foreground recovery must not claim a background retry that was never scheduled. */
+export function foregroundRecoveryFailure({ transport = "ble", error, retryScheduled = false, liveRecovery = false } = {}) {
+  const label = transport === "wifi" ? "Wi-Fi" : "Bluetooth";
+  const detail = error?.message || String(error || "recovery failed");
+  if (liveRecovery) {
+    return {
+      transportStatus: "reconnecting",
+      message: "Live data link interrupted; reconnect within 30 seconds to resume the session.",
+      backgroundReconnectPreserved: !!retryScheduled,
+    };
+  }
+  if (retryScheduled) {
+    return {
+      transportStatus: "reconnecting",
+      message: `${label} recovery check failed: ${detail}. Native reconnect will continue in the background.`,
+      backgroundReconnectPreserved: true,
+    };
+  }
+  return {
+    transportStatus: "disconnected",
+    message: `${label} recovery check failed: ${detail}. Tap Connect to try again.`,
+    backgroundReconnectPreserved: false,
+  };
+}
+
+function boundedDisconnect(client, deviceId, timeoutMs) {
+  if (!client || !deviceId || typeof client.disconnect !== "function") return Promise.resolve();
+  let timer;
+  const attempt = Promise.resolve().then(() => client.disconnect(deviceId)).then(() => {}, () => {});
+  const timeout = new Promise(resolve => { timer = setTimeout(resolve, timeoutMs); });
+  return Promise.race([attempt, timeout]).finally(() => clearTimeout(timer));
+}
+
 export class BleTransport {
-  constructor(handlers, { loadNative = () => import("../vendor/native-bridge.js"), isNative = nativeAndroid } = {}) {
+  constructor(handlers, { loadNative = () => import("../vendor/native-bridge.js"), isNative = nativeAndroid, preconnectDisconnectMs = 2000 } = {}) {
     this.loadNative = loadNative;
     this.isNative = isNative;
+    this.preconnectDisconnectMs = preconnectDisconnectMs;
+    this.adapterWatching = false;
     this.nativeBleClient = null;
     this.nativeConnection = null;
     this.nativeInitialized = null;
@@ -35,6 +70,37 @@ export class BleTransport {
     this.notificationListener = null;
     this.gattDisconnectListener = null;
     this.mtu = null;
+  }
+
+  releaseNativeLink(generation, deviceId) {
+    if (this.generation !== generation || this.nativeDeviceId !== deviceId) return false;
+    this.nativeDeviceId = null;
+    this.device = null;
+    this.mtu = null;
+    this.generation += 1;
+    void this.nativeConnection?.stop?.().catch(() => {});
+    this.handlers.onDisconnect?.();
+    return true;
+  }
+
+  noteAdapterEnabled(enabled) {
+    if (enabled) return;
+    if (this.nativeDeviceId) {
+      this.releaseNativeLink(this.generation, this.nativeDeviceId);
+      return;
+    }
+    if (this.connecting) this.generation += 1;
+  }
+
+  async watchAdapter(BleClient) {
+    if (this.adapterWatching || typeof BleClient.startEnabledNotifications !== "function") return;
+    this.adapterWatching = true;
+    try {
+      await BleClient.startEnabledNotifications(enabled => this.noteAdapterEnabled(enabled));
+    } catch (error) {
+      this.adapterWatching = false;
+      throw error;
+    }
   }
 
   connect() {
@@ -103,6 +169,12 @@ export class BleTransport {
       if (!this.nativeInitialized) this.nativeInitialized = BleClient.initialize({ androidNeverForLocation: true });
       await this.nativeInitialized;
       if (generation !== this.generation) throw new Error("Bluetooth connection superseded");
+      await this.watchAdapter(BleClient);
+      if (generation !== this.generation) throw new Error("Bluetooth connection superseded");
+      if (typeof BleClient.isEnabled === "function" && !(await BleClient.isEnabled())) {
+        throw new Error("Bluetooth is turned off. Turn it on, then tap Connect.");
+      }
+      if (generation !== this.generation) throw new Error("Bluetooth connection superseded");
       // The chooser must not offer unrelated nearby GATT devices. A stale
       // remembered ID can be explicitly cleared from Settings without
       // deleting recordings or other bridge credentials.
@@ -111,8 +183,10 @@ export class BleTransport {
       });
       if (generation !== this.generation) throw new Error("Bluetooth connection superseded");
       // Clear a stale OS/plugin GATT handle before attaching again. This is a
-      // transport disconnect, never an ECU command or firmware reset.
-      await BleClient.disconnect(device.deviceId);
+      // transport disconnect, never an ECU command or firmware reset. The
+      // plugin can reject or hang ("Disconnection timeout") when the radio
+      // is already off; that must not block the new connection.
+      await boundedDisconnect(BleClient, device.deviceId, this.preconnectDisconnectMs);
       if (generation !== this.generation) throw new Error("Bluetooth connection superseded");
       if (!(await BleClient.isBonded(device.deviceId))) await BleClient.createBond(device.deviceId);
       if (generation !== this.generation) throw new Error("Bluetooth connection superseded");
@@ -124,13 +198,7 @@ export class BleTransport {
       this.decoder = new TextDecoder();
       this.queue = Promise.resolve();
       await BleClient.connect(device.deviceId, () => {
-        if (this.generation !== generation || this.nativeDeviceId !== device.deviceId) return;
-        this.nativeDeviceId = null;
-        this.device = null;
-        this.mtu = null;
-        this.generation += 1;
-        void BridgeConnection.stop().catch(() => {});
-        this.handlers.onDisconnect?.();
+        this.releaseNativeLink(generation, device.deviceId);
       });
       // Android can emit an MTU callback before service discovery completes;
       // the BLE plugin may resolve connect at that point. Wait for an explicit
@@ -160,7 +228,7 @@ export class BleTransport {
         this.device = null;
         this.generation += 1;
         this.nativeInitialized = null;
-        if (device && BleClient) await BleClient.disconnect(device.deviceId).catch(() => {});
+        if (device && BleClient) await boundedDisconnect(BleClient, device.deviceId, this.preconnectDisconnectMs);
         await BridgeConnection?.stop?.().catch(() => {});
       }
       const reason = error?.message || String(error);
@@ -224,7 +292,7 @@ export class BleTransport {
     this.device = null;
     this.mtu = null;
     this.generation += 1;
-    if (deviceId) await this.nativeBleClient.disconnect(deviceId).catch(() => {});
+    if (deviceId) await boundedDisconnect(this.nativeBleClient, deviceId, this.preconnectDisconnectMs);
     await this.nativeConnection?.stop().catch(() => {});
   }
 
@@ -304,13 +372,19 @@ export class BleTransport {
 
   write(command) {
     const chunks = chunkBytes(encodeCommand(command));
+    const reboot = String(command).trim() === "REBOOT";
     if (this.nativeDeviceId) {
       const deviceId = this.nativeDeviceId;
       const generation = this.generation;
+      const writeChunk = reboot && typeof this.nativeBleClient.writeWithoutResponse === "function"
+        ? this.nativeBleClient.writeWithoutResponse.bind(this.nativeBleClient)
+        : this.nativeBleClient.write.bind(this.nativeBleClient);
       this.queue = this.queue.then(async () => {
         for (const chunk of chunks) {
           if (this.generation !== generation || this.nativeDeviceId !== deviceId) return;
-          await this.nativeBleClient.write(deviceId, NUS_SERVICE, NUS_RX,
+          // The bridge resets as soon as REBOOT is parsed. Do not wait for a
+          // GATT write acknowledgement that can be lost with that reset.
+          await writeChunk(deviceId, NUS_SERVICE, NUS_RX,
             new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength));
           if (this.generation !== generation || this.nativeDeviceId !== deviceId) return;
         }
@@ -328,7 +402,8 @@ export class BleTransport {
     this.queue = this.queue.then(async () => {
       for (const chunk of chunks) {
         if (this.generation !== generation || this.device !== device || this.rx !== rx) return;
-        await rx.writeValueWithResponse(chunk);
+        if (reboot && typeof rx.writeValueWithoutResponse === "function") await rx.writeValueWithoutResponse(chunk);
+        else await rx.writeValueWithResponse(chunk);
         if (this.generation !== generation || this.device !== device || this.rx !== rx) return;
       }
     }).catch((error) => {

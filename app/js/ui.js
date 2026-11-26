@@ -1343,7 +1343,7 @@ export function render(state) {
   const reboot = $("reboot-btn");
   if (reboot && state.restartOffer && linked && !busy && !state.review?.active) {
     reboot.disabled = false;
-    reboot.title = STR.rxSilenceLatched;
+    reboot.title = state.restartReason || STR.rxSilenceLatched;
   }
   $("stored-code-mode").disabled = busy;
   $("live-set").disabled = busy || !!state.recovering;

@@ -84,6 +84,10 @@ Capacitor `app/` assets into Android. It is **not** an APK installation.
 An installed app's IndexedDB history belongs to its Android package:
 do not uninstall it or clear its data during routine upgrades.
 
+## Known benign upstream issue
+
+Capacitor Android 8.6.0 can log `Uncaught TypeError: Cannot read properties of undefined (reading 'triggerEvent')` when the activity pauses or resumes before `native-bridge.js` defines `window.Capacitor`. `Bridge` and `MockCordovaWebViewImpl` evaluate `window.Capacitor.triggerEvent('pause'|'resume', ...)`. This app does not listen for those Cordova document events, so the exception is benign. Leave `node_modules/@capacitor/android` stock; do not patch it.
+
 ## Change/verification checklist
 
 1. Run `git status --short` and `git diff` before touching files.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BleTransport } from '../js/ble.js';
+import { BleTransport, foregroundRecoveryFailure } from '../js/ble.js';
 import { createController } from '../js/controller.js';
 import { EXPECTED_HELLO, EXPECTED_PINS } from '../js/protocol.js';
 
@@ -20,6 +20,10 @@ function harness() {
     getConnectedDevices: async () => connected,
     write: async (id, service, characteristic, data) => {
       calls.push(['write', new TextDecoder().decode(data)]);
+      if (failWrite) throw new Error('GATT write failed');
+    },
+    writeWithoutResponse: async (id, service, characteristic, data) => {
+      calls.push(['write-no-response', new TextDecoder().decode(data)]);
       if (failWrite) throw new Error('GATT write failed');
     },
   };
@@ -91,6 +95,16 @@ test('write failure releases the real GATT handle and permits recovery without r
   await h.transport.reconcile();
   assert.equal(h.transport.nativeDeviceId, h.device.deviceId);
   assert.deepEqual(h.calls.filter(call => call[0] === 'write'), [['write', 'HELLO\n']]);
+});
+
+test('native REBOOT uses write without response to allow the bridge to reset immediately', async () => {
+  const h = harness();
+  await h.transport.connect();
+  await h.transport.write('REBOOT');
+  assert.deepEqual(h.calls.filter(call => call[0].startsWith('write')), [
+    ['write-no-response', 'REBOOT\n'],
+  ]);
+  assert.equal(h.errors.length, 0);
 });
 
 test('explicit disconnect disables foreground reconnection and releases recording protection', async () => {
@@ -213,4 +227,107 @@ test('browser BLE notifications and disconnection callbacks are scoped to their 
   assert.equal(transport.generation, generation);
   assert.deepEqual(lines, ['RX t_us=1 byte=12']);
   assert.equal(lost.length, 1);
+});
+
+test('turning the Bluetooth adapter off uses the same disconnect path as a GATT drop', async () => {
+  let adapterCallback;
+  let lost = 0;
+  const device = { deviceId: 'test-bridge', name: 'SME105-DCL' };
+  const BleClient = {
+    initialize: async () => {},
+    isEnabled: async () => true,
+    requestDevice: async () => device,
+    disconnect: async () => {},
+    isBonded: async () => true,
+    connect: async () => {},
+    discoverServices: async () => {},
+    startNotifications: async () => {},
+    getMtu: async () => 185,
+    startEnabledNotifications: async callback => { adapterCallback = callback; },
+    stopEnabledNotifications: async () => {},
+  };
+  const transport = new BleTransport({ onLine() {}, onDisconnect() { lost += 1; } }, {
+    isNative: () => true,
+    loadNative: async () => ({
+      Capacitor: { isNativePlatform: () => true },
+      BleClient,
+      BridgeConnection: { start: async () => {}, stop: async () => {}, setRecording: async () => {} },
+    }),
+  });
+  await transport.connect();
+  assert.equal(typeof adapterCallback, 'function');
+  adapterCallback(false);
+  assert.equal(lost, 1);
+  assert.equal(transport.nativeDeviceId, null);
+  assert.equal(transport.connectionWanted, true);
+  adapterCallback(false);
+  adapterCallback(true);
+  assert.equal(lost, 1);
+});
+
+test('a pre-connect disconnect timeout or hang does not fail the new connection', async () => {
+  for (const mode of ['reject', 'hang']) {
+    const calls = [];
+    const device = { deviceId: 'test-bridge', name: 'SME105-DCL' };
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const BleClient = {
+      initialize: async () => {},
+      isEnabled: async () => true,
+      startEnabledNotifications: async () => {},
+      requestDevice: async () => device,
+      disconnect: async id => {
+        calls.push(['disconnect', id]);
+        if (mode === 'reject') throw new Error('Disconnection timeout.');
+        await gate;
+      },
+      isBonded: async () => true,
+      connect: async id => { calls.push(['connect', id]); },
+      discoverServices: async () => {},
+      startNotifications: async () => {},
+      getMtu: async () => 185,
+    };
+    const transport = new BleTransport({ onLine() {}, onDisconnect() {} }, {
+      isNative: () => true,
+      preconnectDisconnectMs: 30,
+      loadNative: async () => ({ Capacitor: { isNativePlatform: () => true }, BleClient, BridgeConnection: { start: async () => {}, stop: async () => {} } }),
+    });
+    await transport.connect();
+    assert.equal(transport.nativeDeviceId, device.deviceId);
+    assert.deepEqual(calls.map(call => call[0]).slice(0, 2), ['disconnect', 'connect']);
+    release();
+  }
+});
+
+test('Bluetooth off is reported before connect and does not mark the link connected', async () => {
+  const calls = [];
+  const BleClient = {
+    initialize: async () => {},
+    isEnabled: async () => false,
+    startEnabledNotifications: async () => {},
+    requestDevice: async () => { calls.push('request'); },
+    connect: async () => { calls.push('connect'); },
+    disconnect: async () => { calls.push('disconnect'); },
+  };
+  const transport = new BleTransport({ onLine() {}, onDisconnect() {} }, {
+    isNative: () => true,
+    loadNative: async () => ({ Capacitor: { isNativePlatform: () => true }, BleClient, BridgeConnection: { start: async () => {}, stop: async () => {} } }),
+  });
+  await assert.rejects(transport.connect(), /Turn it on, then tap Connect/);
+  assert.deepEqual(calls, []);
+  assert.equal(transport.nativeDeviceId, null);
+});
+
+test('foreground recovery says reconnecting only while a retry or live recovery is scheduled', () => {
+  const failed = foregroundRecoveryFailure({ transport: 'ble', error: new Error('status unavailable'), retryScheduled: false, liveRecovery: false });
+  assert.equal(failed.transportStatus, 'disconnected');
+  assert.match(failed.message, /Tap Connect to try again/);
+  assert.equal(failed.backgroundReconnectPreserved, false);
+  assert.doesNotMatch(failed.message, /background/);
+  const scheduled = foregroundRecoveryFailure({ transport: 'wifi', error: new Error('check failed'), retryScheduled: true });
+  assert.equal(scheduled.transportStatus, 'reconnecting');
+  assert.match(scheduled.message, /Native reconnect will continue in the background/);
+  const live = foregroundRecoveryFailure({ transport: 'ble', error: new Error('check failed'), liveRecovery: true });
+  assert.equal(live.transportStatus, 'reconnecting');
+  assert.match(live.message, /30 seconds/);
 });

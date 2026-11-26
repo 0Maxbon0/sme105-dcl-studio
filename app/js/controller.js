@@ -82,12 +82,49 @@ function catalogueCandidateForVariant(variant) {
   return CATALOGUE_ENTRIES.find(candidate => candidate.variantKey === variant) || null;
 }
 
-function verifiedBridgeStatus(parsed) {
+const TRANSPORT_COUNTERS = ["out_overflow", "transport_lost", "usb_skipped"];
+export const REBOOT_DISCONNECT_MESSAGE = "Bridge restarting — reconnect once it is back.";
+const BLE_IDENTIFY_RETRY_MS = 1500;
+
+/** A BLE reboot intentionally drops the GATT link, including during the REBOOT write. */
+export function transportDisconnectOutcome(state, message = "") {
+  const expectedRestart = state?.phase === "reboot" || state?.restartDisconnectExpected === true;
+  return {
+    expectedRestart,
+    message: expectedRestart ? REBOOT_DISCONNECT_MESSAGE : message,
+  };
+}
+
+function statusIdentityIntact(parsed) {
   const statusKeys = [...parsed.raw.matchAll(/(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=/g)].map(match => match[1]);
-  return parsed.identity === "SME105_USB_BRIDGE_V1" && new Set(statusKeys).size === statusKeys.length &&
-    ["out_overflow", "transport_lost", "usb_skipped"].every(key => parsed.fields[key] === "0" ||
-      (parsed.fields[key] == null && !(Number(parsed.fields.fw) >= 24 || parsed.fields.pad_evidence === "2"))) &&
-    ["0", "3", "4", "15", "16", "19"].includes(parsed.fields.fault);
+  return parsed.identity === "SME105_USB_BRIDGE_V1" && new Set(statusKeys).size === statusKeys.length;
+}
+
+function counterZero(parsed, key) {
+  return parsed.fields[key] === "0" ||
+    (parsed.fields[key] == null && !(Number(parsed.fields.fw) >= 24 || parsed.fields.pad_evidence === "2"));
+}
+
+function countersZero(parsed) {
+  return TRANSPORT_COUNTERS.every(key => counterZero(parsed, key));
+}
+
+function faultAcceptable(parsed) {
+  return ["0", "3", "4", "15", "16", "19"].includes(parsed.fields.fault);
+}
+
+function counterDiagnostic(parsed) {
+  return TRANSPORT_COUNTERS.map(key => `${key}=${parsed.fields[key] ?? "missing"}`).join(" ");
+}
+
+function verifiedBridgeStatus(parsed) {
+  return statusIdentityIntact(parsed) && countersZero(parsed) && faultAcceptable(parsed);
+}
+
+/** Restart is allowed with nonzero lifetime counters. Those counters stay diagnostic. */
+function rebootIdleAllows(parsed) {
+  return !!parsed?.safe && statusIdentityIntact(parsed) && faultAcceptable(parsed) &&
+    parsed.fields.stage === "0" && parsed.fields.DE === "LOW" && parsed.fields.armed === "NONE";
 }
 
 function statusCanRearm(parsed) {
@@ -115,8 +152,11 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     trust: "none",
     message: "Disconnected",
     restartOffer: false,
+    restartReason: "",
+    restartDisconnectExpected: false,
     deadline: null,
     retainedHoldRetries: 0,
+    identifyRetries: 0,
     combined: null,
     archive: null,
     recoveryDeadline: null,
@@ -145,9 +185,10 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
 
   function beginIdentify(message = "Checking bridge identity") {
     clearBridgeIdentity();
+    state.identifyRetries = 0;
     state.phase = "identify_hello";
     state.message = message;
-    arm(TIMEOUTS.identify);
+    arm(state.transport === "ble" ? BLE_IDENTIFY_RETRY_MS : TIMEOUTS.identify);
     send("HELLO");
     touch();
   }
@@ -434,6 +475,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       : { status: "INCOMPLETE", reason: "Bridge read latch is used; transport status is missing or reports a problem." });
     if (silenceLatched && clean) {
       state.restartOffer = true;
+      state.restartReason = "";
       state.message = STR.rxSilenceLatched;
       touch();
     }
@@ -478,10 +520,22 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
         else beginRetainedHold();
         return;
       }
+      // fw v31 only processes BLE commands after both the encrypted BLE link
+      // and tcpAuthenticated are true. A matching HELLO + PINS + STATUS is
+      // therefore proof that the authenticated command path worked, even if
+      // AUTH OK was lost or not re-emitted on an already-authenticated link.
+      if (state.transport === "ble" && state.link === "ready" &&
+          state.identity.auth !== "DENIED" && state.identity.helloOk === true &&
+          state.identity.pinsOk === true && parsed.identity === "SME105_USB_BRIDGE_V1" &&
+          parsed.fields.fw === "31") {
+        state.identity.auth = "OK";
+        state.transportStatus = "connected";
+      }
       state.retainedHoldRetries = 0;
       if (parsed.fields.fault === "19") {
         state.phase = "idle";
         state.restartOffer = true;
+        state.restartReason = "";
         state.message = STR.rxSilenceLatched;
         return;
       }
@@ -489,24 +543,42 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       state.message = parsed.safe ? "Bridge idle" : "Bridge is not in a safe idle state";
       return;
     }
-    const verifiedStatus = verifiedBridgeStatus(parsed);
     if (state.phase === "reboot_status") {
-      if (!parsed.safe || !verifiedStatus || state.link !== "ready" ||
-          (state.transport === "ble" && state.identity.auth !== "OK") ||
-          !["out_overflow", "transport_lost", "usb_skipped"].every(key => parsed.fields[key] === "0")) {
+      const authOk = state.link === "ready" &&
+        (state.transport !== "ble" || state.identity.auth === "OK") &&
+        state.identity.helloOk === true && state.identity.pinsOk === true;
+      const diagnostics = `Transport counters (diagnostic): ${counterDiagnostic(parsed)}.`;
+      if (!authOk || !rebootIdleAllows(parsed)) {
         state.phase = "idle";
         state.deadline = null;
-        state.message = "Bridge restart blocked: safe idle and healthy transport could not be verified.";
+        state.message = `Bridge restart blocked: stage=0, DE=LOW, armed=NONE, an acceptable fault, authentication and verified identity are required. ${diagnostics}`;
         return;
       }
       state.phase = "reboot";
-      state.message = "Rebooting bridge";
+      state.message = `Rebooting bridge. ${diagnostics}`;
       arm(TIMEOUTS.identify);
       send("REBOOT");
       return;
     }
     if (state.phase === "pre_status") {
-      if (!parsed.safe || !verifiedStatus) {
+      const vehicleRead = !state.op?.manualBench || !!state.op?.variant;
+      const idleOk = parsed.safe && statusIdentityIntact(parsed) && faultAcceptable(parsed);
+      const countersOk = countersZero(parsed);
+      if (vehicleRead && idleOk && !countersOk) {
+        const canRestart = rebootIdleAllows(parsed);
+        const reason = canRestart
+          ? `Vehicle read blocked: transport counters are not zero (${counterDiagnostic(parsed)}). These lifetime-per-boot counters are diagnostic. Use Reboot bridge, then retry.`
+          : `Vehicle read blocked: transport counters are not zero (${counterDiagnostic(parsed)}). Reboot bridge stays blocked until stage=0, DE=LOW, armed=NONE and an acceptable fault are verified.`;
+        finalize({ status: "INCOMPLETE", reason });
+        if (canRestart) {
+          state.restartOffer = true;
+          state.restartReason = reason;
+          state.message = reason;
+          touch();
+        }
+        return;
+      }
+      if (!idleOk || (vehicleRead && !countersOk)) {
         finalize({ status: "INCOMPLETE", reason: "bridge not idle/safe" });
         return;
       }
@@ -523,7 +595,10 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       return;
     }
     if (state.phase === "post_status") {
-      if (!parsed.safe || !verifiedStatus || parsed.fields.tx2_bench_pass !== "1") {
+      const benchOnly = state.op?.manualBench && !state.op.variant;
+      const healthy = parsed.safe && statusIdentityIntact(parsed) && faultAcceptable(parsed) &&
+        (benchOnly || countersZero(parsed));
+      if (!healthy || parsed.fields.tx2_bench_pass !== "1") {
         finalize({ status: "INCOMPLETE", reason: "bench did not leave the bridge safe" });
         return;
       }
@@ -689,7 +764,15 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       return;
     }
     if (parsed.type === "auth") {
-      state.identity.auth = parsed.ok ? "OK" : "DENIED";
+      if (parsed.ok) {
+        if (state.identity.auth !== "DENIED" && state.link !== "denied") {
+          state.identity.auth = "OK";
+          state.transportStatus = "connected";
+        }
+      } else {
+        state.identity.auth = "DENIED";
+        state.transportStatus = "denied";
+      }
       if (!parsed.ok) {
         if (state.combined) { state.combined.active = false; state.combined.nextPending = false; }
         state.link = "denied";
@@ -714,6 +797,9 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       } else {
         state.phase = "idle";
         clearBridgeIdentity();
+        state.identity.auth = "DENIED";
+        state.transportStatus = "denied";
+        state.link = "denied";
         state.retainedHoldRetries = 0;
         state.message = `${STR.bridgeDenied}: ${parsed.reason || "denied"}.`;
       }
@@ -721,21 +807,23 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       return;
     }
     if (state.phase === "identify_hello" && parsed.type === "hello") {
+      state.identifyRetries = 0;
       state.identity.hello = parsed.raw;
       state.identity.helloOk = parsed.ok;
       state.phase = "identify_pins";
       state.message = parsed.ok ? "HELLO matched" : "HELLO did not match";
-      arm(TIMEOUTS.identify);
+      arm(state.transport === "ble" ? BLE_IDENTIFY_RETRY_MS : TIMEOUTS.identify);
       send("PINS");
       touch();
       return;
     }
     if (state.phase === "identify_pins" && parsed.type === "pins") {
+      state.identifyRetries = 0;
       state.identity.pins = parsed.raw;
       state.identity.pinsOk = parsed.ok;
       state.phase = "identify_status";
       state.message = parsed.ok ? "PINS matched" : "PINS did not match";
-      arm(TIMEOUTS.identify);
+      arm(state.transport === "ble" ? BLE_IDENTIFY_RETRY_MS : TIMEOUTS.identify);
       send("STATUS");
       touch();
       return;
@@ -837,6 +925,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     op.startedAt = now();
     op.source = state.transport === "demo" ? "simulation" : "bridge";
     state.restartOffer = false;
+    state.restartReason = "";
     state.op = op;
     if (!op.manualBench || op.variant) {
       state.lastSession = null;
@@ -941,12 +1030,19 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       return () => listeners.delete(fn);
     },
     handleLine,
+    transportDisconnectOutcome(message = "") {
+      const outcome = transportDisconnectOutcome(state, message);
+      if (outcome.expectedRestart) state.restartDisconnectExpected = true;
+      return outcome;
+    },
     onConnected(name = "", transport = "ble", connection = {}) {
+      state.restartDisconnectExpected = false;
       const connectionRecovered = state.link === "reconnecting" || connection.reconnected === true;
       if (connectionRecovered && (state.op?.operatorStop || state.phase === "stopping")) {
         state.link = "ready";
         state.deviceName = name || state.deviceName;
         state.transport = transport;
+        state.transportStatus = "connected";
         state.resuming = false;
         state.recoveryDeadline = null;
         state.phase = "stopping";
@@ -963,6 +1059,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
         state.link = "ready";
         state.deviceName = name || state.deviceName;
         state.transport = transport;
+        state.transportStatus = "connected";
         state.recoveryDeadline = now() + LIVE_RECOVERY_MS;
         state.resuming = true;
         state.phase = "read";
@@ -1001,13 +1098,16 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       state.resuming = false;
       state.phase = "identify_hello";
       state.message = "Checking bridge identity";
-      arm(TIMEOUTS.identify);
+      state.transportStatus = "authenticating";
+      state.identifyRetries = 0;
+      arm(state.transport === "ble" ? BLE_IDENTIFY_RETRY_MS : TIMEOUTS.identify);
       send("HELLO");
       touch();
       return { reattached: false };
     },
     onDisconnected() {
       const phase = state.phase;
+      if (phase === "reboot") state.restartDisconnectExpected = true;
       if (state.link === "reconnecting") return;
       if (isLiveVariant(state.op?.variant) && ["pre_status", "bench", "arm", "read", "stopping"].includes(phase)) {
         state.link = "reconnecting";
@@ -1022,6 +1122,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       state.link = "disconnected";
       state.recoveryDeadline = null;
       state.restartOffer = false;
+      state.restartReason = "";
       state.retainedHoldRetries = 0;
       state.identity.auth = "";
       state.deviceName = "";
@@ -1052,7 +1153,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
         state.phase = "idle";
         state.deadline = null;
         state.op = null;
-        state.message = phase === "reboot" ? "Bridge rebooted and the link dropped" : "Bridge restart cancelled: link lost";
+        state.message = phase === "reboot" ? REBOOT_DISCONNECT_MESSAGE : "Bridge restart cancelled: link lost";
         touch();
         return;
       }
@@ -1112,6 +1213,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       if (state.phase !== "idle") return { ok: false, error: "busy" };
       if (state.identity.helloOk !== true || state.identity.pinsOk !== true) return { ok: false, error: "bridge identity not verified" };
       state.restartOffer = false;
+      state.restartReason = "";
       state.phase = "reboot_status";
       state.message = "Checking bridge before restart";
       arm(TIMEOUTS.status);
@@ -1700,6 +1802,28 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
         const resolve = state.discoveryPass?.statusResolver;
         if (state.discoveryPass) state.discoveryPass.statusResolver = null;
         resolve?.({ ok: false, error: state.message });
+        touch();
+        return true;
+      }
+      if (state.transport === "ble" &&
+          ["identify_hello", "identify_pins", "identify_status"].includes(state.phase)) {
+        if (state.identifyRetries < 1) {
+          state.identifyRetries += 1;
+          const command = state.phase === "identify_hello" ? "HELLO"
+            : state.phase === "identify_pins" ? "PINS" : "STATUS";
+          state.message = "Bridge identity reply timed out; retrying the check.";
+          arm(TIMEOUTS.identify);
+          send(command);
+          touch();
+          return true;
+        }
+        state.phase = "idle";
+        state.link = "disconnected";
+        state.transportStatus = "disconnected";
+        state.identity.auth = "";
+        clearBridgeIdentity();
+        state.retainedHoldRetries = 0;
+        state.message = "Bridge identity check timed out. Tap Connect to try again.";
         touch();
         return true;
       }

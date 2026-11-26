@@ -6,7 +6,7 @@ import { sessionWarning } from "./session-outcome.js";
 import { warningsForDiagnosticSession } from "./dtc-history.js";
 import { wireKline } from "./kline-ui.js";
 import { createKoerGuide } from "./koer-guide.js";
-import { BleTransport, bluetoothAvailable } from "./ble.js";
+import { BleTransport, bluetoothAvailable, foregroundRecoveryFailure } from "./ble.js";
 import { WifiTransport, DIRECT_AP_SSID, nativeWifiProfileMatches } from "./wifi.js";
 import { createController, candidateRequiresOperatorConfirmation, candidateRequiredStateText } from "./controller.js";
 import { createCartDecoder } from "./cart.js";
@@ -323,16 +323,20 @@ function renderApp(state) {
 
 function handleTransportDisconnect(message = "") {
   const state = controller.state;
+  const disconnectOutcome = controller.transportDisconnectOutcome(message);
   const captureInterrupted = !!state.op || !!state.combined?.active;
   const archive = state.archive;
   controller.onDisconnected();
+  if (disconnectOutcome.expectedRestart) state.restartDisconnectExpected = true;
   state.recovering = false;
   const recoveryPending = state.link === "reconnecting";
-  state.transportStatus = recoveryPending ? "reconnecting"
+  state.transportStatus = disconnectOutcome.expectedRestart ? "disconnected" : recoveryPending ? "reconnecting"
     : /denied|auth/i.test(message) ? "denied" : "disconnected";
   state.wifiAuthenticated = false;
   if (state.transportStatus === "denied") state.link = "denied";
-  if (recoveryPending) {
+  if (disconnectOutcome.expectedRestart) {
+    state.message = disconnectOutcome.message;
+  } else if (recoveryPending) {
     state.message = "Live data link interrupted; reconnect within 30 seconds to resume the session.";
     recordDiagnosticEvent("CAPTURE_LINK_INTERRUPTED", { recordingId: archive?.id || null }, "transport");
   } else if (captureInterrupted) {
@@ -793,16 +797,23 @@ async function reconcileBridgeConnection() {
         reconnected: restoringWifi ? true : !!result.reconnected,
       });
       if (!connectionState?.reattached) {
-        controller.state.transportStatus = connectionState?.resumed ? "connected" : "authenticating";
+        if (activeKey === "wifi") controller.state.transportStatus = connectionState?.resumed ? "connected" : "authenticating";
         controller.state.wifiAuthenticated = activeKey === "wifi" && active.authenticated === true;
         if (controller.state.wifiAuthenticated) controller.state.identity.auth = "OK";
       }
     }
   })().catch(async error => {
-    const message = `${activeKey === "wifi" ? "Wi-Fi" : "Bluetooth"} recovery check failed: ${error.message}. Native reconnect will continue in the background.`;
-    controller.state.message = message;
-    if (controller.state.link !== "ready") controller.state.transportStatus = "reconnecting";
-    recordDiagnosticEvent(`${activeKey.toUpperCase()}_RECOVERY_FAILED`, { reason: error.message, backgroundReconnectPreserved: true }, "error");
+    const retryScheduled = activeKey === "wifi" && !!(wifi.reconnecting || wifi.connecting);
+    const liveRecovery = controller.state.link === "reconnecting" && !!controller.state.op;
+    const failure = foregroundRecoveryFailure({
+      transport: activeKey, error, retryScheduled, liveRecovery,
+    });
+    controller.state.message = failure.message;
+    if (controller.state.link !== "ready") {
+      controller.state.transportStatus = failure.transportStatus;
+      if (!liveRecovery && !retryScheduled && controller.state.link === "reconnecting") controller.state.link = "disconnected";
+    }
+    recordDiagnosticEvent(`${activeKey.toUpperCase()}_RECOVERY_FAILED`, { reason: error.message, backgroundReconnectPreserved: failure.backgroundReconnectPreserved }, "error");
   }).finally(() => {
     controller.state.recovering = false;
     resumeWork = null;
@@ -928,8 +939,7 @@ async function connectOnce() {
       // established Wi-Fi itself.
       if (nativeApp()) await wifi.disconnect();
       const device = await ble.connect();
-      const connectionState = controller.onConnected(device.name || "SME105", "ble");
-      controller.state.transportStatus = connectionState?.resumed ? "connected" : "authenticating";
+      controller.onConnected(device.name || "SME105", "ble");
       controller.state.wifiAuthenticated = false;
       recordDiagnosticEvent("BLE_CONNECTED", { transport: window.Capacitor?.isNativePlatform?.() ? "native" : "web-bluetooth", deviceName: device.name || "SME105", mtu: device.mtu ?? null }, "bluetooth");
     }
