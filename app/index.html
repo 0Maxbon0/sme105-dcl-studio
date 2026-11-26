@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=22">
+  <link rel="stylesheet" href="styles.css?v=24">
 </head>
 <body>
   <section id="startup-screen" class="startup-screen" aria-label="Starting EscortScope">
@@ -177,6 +177,22 @@
         <button type="button" data-operator-marker="brake-reported">Record reported brake action</button>
         <p id="operator-marker-status" role="status"></p>
         <pre id="koer-operator-history" style="white-space:pre-wrap;overflow-wrap:anywhere" aria-label="Saved KOER operator events"></pre>
+      </details>
+      <details id="output-state-panel" class="history-panel"><summary>Output State Check · After KOEO Bit 14</summary>
+        <section class="recording-panel output-state-check" aria-label="Output State Check operator procedure">
+          <h4>Output State Check · Operator procedure after completed KOEO 253E</h4>
+          <p class="help">Vehicle stationary, engine OFF, ignition ON. Cooling fan may energize unexpectedly. SPX 9640 reference states fuel injectors are not energized. Checklist only; no additional DCL opcode is sent.</p>
+          <p id="output-koeo-bit14" class="banner" role="status">KOEO Bit 14 completion not observed.</p>
+          <ol id="output-state-steps">
+            <li><label><input type="checkbox" data-output-step="key"> Key ON, engine OFF confirmed</label></li>
+            <li><label><input type="checkbox" data-output-step="koeo"> Run KOEO 253E</label></li>
+            <li><label><input type="checkbox" data-output-step="bit14"> Wait for Bit 14</label></li>
+            <li><label><input type="checkbox" data-output-step="throttle"> Fully depress and release throttle to toggle relays / solenoids</label></li>
+            <li><label><input type="checkbox" data-output-step="observe"> Log observed relay / fan / IAC click</label></li>
+          </ol>
+          <label class="stack">Operator observation<input id="output-observation" type="text" placeholder="What was heard or observed?"></label>
+          <p id="output-state-log" class="help" role="status">No output-state observations logged.</p>
+        </section>
       </details>
       <p id="koer-prompt" class="banner warn" hidden></p>
       <section class="action-panel fault-results-panel"><h3>Test results</h3>
@@ -347,7 +363,7 @@
           <section class="product-about"><img class="about-product-icon" src="icons/icon.svg" alt=""><div><h3>EscortScope</h3><p class="help">Ford Escort SME-105 / EEC-IV diagnostics</p></div></section>
           <div class="about-owner"><img class="owner-logo logo-light" src="brand/logos/basita-ar-light.svg" alt="بسيطة" lang="ar"><img class="owner-logo logo-dark" src="brand/logos/basita-ar-dark.svg" alt="بسيطة" lang="ar"><div><strong>Developed by Basita</strong><p class="help">Independent Ford Escort SME-105 / EEC-IV diagnostic research. Not affiliated with Ford.</p></div></div>
           <details class="settings-subdetail"><summary>Basita motion &amp; sound</summary><p class="help">The official loading motion appears only while a connection is pending. Sound is silent by default. Preview the original sonic identity here.</p><div class="sound-preview"><button id="preview-brand-sound" type="button">Play signature</button><audio id="brand-sound" preload="none" src="brand/audio/basita-resolution-micro.mp3"></audio><span id="brand-sound-status" role="status" class="help"></span></div></details>
-          <p class="about-version-line"><span data-str="aboutVersion"></span> <strong id="about-version">2.3.0</strong></p>
+          <p class="about-version-line"><span data-str="aboutVersion"></span> <strong id="about-version">2.3.1</strong></p>
           <details class="settings-subdetail">
             <summary>Demo Mode Simulation</summary>
             <label class="check"><input id="demo-toggle" type="checkbox"> <span data-str="demoOn"></span></label>
@@ -372,7 +388,7 @@
               <span class="lab-launcher-badge">ADVANCED</span>
               <strong class="lab-launcher-title">Engineering Lab</strong>
             </div>
-            <p class="lab-launcher-desc">Advanced diagnostics, 26 candidate explorer, MEM matrix experiments, factory procedures and low-level bridge tools.</p>
+            <p class="lab-launcher-desc">Ordered SME-105 experiment queue, DMR/PID-map discovery, full command archive and bridge tools.</p>
           </div>
           <span class="lab-launcher-arrow" aria-hidden="true">&rarr;</span>
         </button>
@@ -381,14 +397,34 @@
 
     <!-- Dedicated Engineering Lab, accessible from the six-tab bottom navigation -->
     <section id="view-lab" class="view" hidden>
-      <div class="page-heading"><span class="section-kicker">ADVANCED / SME-105</span><h2>Engineering Lab</h2><p>Protocol research, controlled commands and bridge tools.</p></div>
+      <div class="page-heading"><span class="section-kicker">ADVANCED / SME-105</span><h2>Engineering Lab</h2><p>Ordered SME-105 discovery queue — vehicle state, ignition-cycle rules and 1-tap tests.</p></div>
 
       <div id="dcl-link-warning" class="banner warning-banner" hidden>
         Bridge disconnected — tap <strong>Connect</strong> in the top header to enable candidate tests.
       </div>
 
-      <!-- Area A: Command Explorer -->
-      <section id="lab-sec-explorer" class="lab-section lab-area lab-explorer" aria-labelledby="lab-explorer-title">
+      <section id="lab-mode-guide" class="lab-mode-guide" aria-label="ECU mode exit and key-cycle rules"></section>
+
+      <section id="lab-experiment-queue" class="lab-area" aria-labelledby="lab-queue-title">
+        <div class="lab-area-heading">
+          <h3 id="lab-queue-title">Field Experiment Queue (1–14)</h3>
+          <p class="help">Run stages in order. Normal CART modes return to idle automatically; Stage 4 requires Key OFF → 10 s → ON.</p>
+        </div>
+        <div id="lab-queue-stages" class="lab-area"></div>
+      </section>
+
+      <section id="lab-proven-panel" class="lab-area" aria-labelledby="lab-proven-title">
+        <div class="lab-area-heading">
+          <h3 id="lab-proven-title">Proven Commands (Moved to Main Tabs)</h3>
+          <p class="help">Daily live telemetry and fault self-tests live on the Live and Faults tabs.</p>
+        </div>
+        <div id="lab-proven-jumps" class="lab-proven-jumps"></div>
+      </section>
+
+      <details id="lab-explorer-archive" class="lab-archive-drawer">
+        <summary>Full 33-Command Explorer, Batch Runner &amp; Workflows</summary>
+        <!-- Area A: Command Explorer -->
+        <section id="lab-sec-explorer" class="lab-section lab-area lab-explorer" aria-labelledby="lab-explorer-title">
         <div class="lab-area-heading">
           <h3 id="lab-explorer-title">Command Explorer</h3>
           <p class="help">Browse the 26 executable SME-105 command candidates. Fixed envelope framing words are listed in the advanced protocol reference.</p>
@@ -525,20 +561,6 @@
                 <button type="button" data-run-procedure="OUTPUT_SWITCH_TEST">Run Output Switch Test</button>
                 <button type="button" data-run-procedure="CYLINDER_BALANCE_TEST">Run Cylinder Balance Test</button>
               </div>
-              <section class="recording-panel output-state-check" aria-label="Output State Check operator procedure">
-                <h4>Output State Check · Operator procedure after completed KOEO 253E</h4>
-                <p class="help">Vehicle stationary, engine OFF, ignition ON. Cooling fan may energize unexpectedly. SPX 9640 reference states fuel injectors are not energized. Checklist only; no additional DCL opcode is sent.</p>
-                <p id="output-koeo-bit14" class="banner" role="status">KOEO Bit 14 completion not observed.</p>
-                <ol id="output-state-steps">
-                  <li><label><input type="checkbox" data-output-step="key"> Key ON, engine OFF confirmed</label></li>
-                  <li><label><input type="checkbox" data-output-step="koeo"> Run KOEO 253E</label></li>
-                  <li><label><input type="checkbox" data-output-step="bit14"> Wait for Bit 14</label></li>
-                  <li><label><input type="checkbox" data-output-step="throttle"> Fully depress and release throttle to toggle relays / solenoids</label></li>
-                  <li><label><input type="checkbox" data-output-step="observe"> Log observed relay / fan / IAC click</label></li>
-                </ol>
-                <label class="stack">Operator observation<input id="output-observation" type="text" placeholder="What was heard or observed?"></label>
-                <p id="output-state-log" class="help" role="status">No output-state observations logged.</p>
-              </section>
               <p id="factory-procedure-status" class="banner" role="status">No factory procedure is running.</p>
               <ol id="factory-procedure-steps" class="help"></ol>
               <div class="recording-export-actions">
@@ -549,6 +571,7 @@
           </section>
         </details>
       </section>
+      </details>
 
       <!-- Area C: Advanced Bridge and Protocol Tools -->
       <details id="lab-advanced-panel" class="lab-area lab-advanced-panel">
@@ -713,6 +736,6 @@
     <button id="ignition-review" type="button" hidden>Ignition confirmation pending · Review</button>
   </div>
   <script src="vendor/jszip.min.js"></script>
-  <script type="module" src="js/app.js?v=33" onerror="document.getElementById('startup-status').textContent='Could not load the application.';document.getElementById('startup-retry').hidden=false"></script>
+  <script type="module" src="js/app.js?v=34" onerror="document.getElementById('startup-status').textContent='Could not load the application.';document.getElementById('startup-retry').hidden=false"></script>
 </body>
 </html>

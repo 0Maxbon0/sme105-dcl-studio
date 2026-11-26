@@ -17,6 +17,7 @@ import { createMockTransport, createReplay } from "./mock-transport.js";
 import { STR } from "./strings.js";
 import { createRecording, exportDiscoveryPassArchive, exportAllExperimentsArchive, listRecordings, recordingBlob, recoverInterruptedRecordings, takeoverRecording } from "./recording.js";
 import { applyStaticStrings, confirmDialog, exportCsv, exportLog, reorderPinnedSensor, pinnedSensors, getSelectedDclCandidates, isDashboardArranging, toggleDashboardArrangement, setDashboardDensity, setDashboardColumns, toggleDashboardFocus, inspectSensorChart, closeSensorDetails, openSensorDetails, refreshDashboardCharts, render, renderDclCommandExplorer, wireDclCommandExplorer, renderEventHistory, renderWarningHistory, setSensorChartRange, showView, toggleSensorPin } from "./ui.js";
+import { labQueueSteps, labStepState } from "./lab-plan.js";
 import { closeDiagnosticRun, flushDiagnosticQueue, diagnosticHistory, recentDiagnosticEvents, recordDiagnosticEvent, recordDiagnosticSample, recordDiagnosticWarning, setDiagnosticStorageErrorHandler, startDiagnosticRun } from "./diagnostics.js";
 import { exportDiagnosticZip, exportGroupCsv, exportSensorCsv, saveOrShare } from "./exports.js";
 import { lookupCode } from "./codes-db.js";
@@ -1152,7 +1153,7 @@ function candidateConfirmationText(candidate) {
     KOEO_253E: "Runs a key-on/engine-off self-test and may actuate relays and solenoids.",
     KOEO_ALT: "Runs an alternate key-on/engine-off self-test; exact ECU effects are unverified.",
     KOER_253E: "Runs a self-test with the engine running. Keep the car stationary, in neutral, parking brake applied, and hands clear of moving parts.",
-    CHANGE_BAUD: "May change ECU DCL speed and desynchronize communication. No automatic baud recovery is provided.",
+    CHANGE_BAUD: "May change ECU DCL speed and desynchronize communication. No automatic baud recovery is provided. Key OFF → wait 10 s → Key ON is REQUIRED after this command to restore CART communication.",
     DMRMAP_TX: "May replace or load an ECU memory-address map. The map and payload are unverified.",
     PIDMAP_TX: "Sends the one-shot 4196 PID-map load. The bridge captures about 5 seconds and does not start a live-data session.",
     STOP_PID_FLOW: "Sends a sequence-dependent control that may terminate an active PID stream.",
@@ -1162,7 +1163,7 @@ function candidateConfirmationText(candidate) {
     MEM_PARITY: "Experimental memory read uses 2293 generic VPARITY continuation, which differs from the fixed firmware literal 22D3.",
     OUTPUT_SWITCH_TEST: "Guided EEC-IV KOEO factory diagnostic session. It initiates the self-test protocol and guides manual throttle/pedal inputs while logging raw DCL response. It does not verify actuator cycling unless live evidence supports it.",
     CYLINDER_BALANCE_TEST: "Guided EEC-IV KOER factory diagnostic session. It initiates the self-test protocol and guides manual throttle/pedal inputs while logging raw DCL response. It does not verify fuel-cut sequencing or cylinder identification unless live evidence supports it.",
-    GO_OFFLINE: "Ends the diagnostic session and returns ECU bus ownership to autonomous mode.",
+    GO_OFFLINE: "Ends the diagnostic session and returns ECU bus ownership to autonomous mode. Key OFF → wait 10 s → Key ON is REQUIRED after this command to restore CART communication.",
   }[candidate.id] || "This candidate may change ECU state or initiate a test sequence; the behavior is not validated on this ECU.";
   return [
     `Required vehicle state: ${candidate.requiredEcuState}. Keep the vehicle stationary, in neutral, and the parking brake applied.`,
@@ -1238,6 +1239,36 @@ async function runSingleDclCandidate(candidateId) {
     commandWord: candidate.commandWord,
   };
   return startVehicleOperation(candidate.variantKey, metadata);
+}
+
+async function runLabQueueStep(stepId) {
+  const step = labQueueSteps().find(item => item.id === stepId);
+  if (!step) return;
+  const state = controller.state;
+  const stepState = labStepState(step, {
+    connected: state.link === "ready",
+    busy: state.phase !== "idle" || !!state.combined?.active,
+    recovering: !!state.recovering,
+    reviewActive: !!state.review?.active,
+    fw: state.transport === "demo" ? null : (state.status?.fields?.fw ?? null),
+    recordedVariants: state.recordedVariants ?? null,
+  });
+  if (!stepState.canRun) {
+    if (stepState.reason) {
+      state.message = stepState.reason;
+      renderApp(state);
+    }
+    return;
+  }
+  if (step.kind === "passive") {
+    const result = await startPassiveCapture(step.variantKey);
+    if (!result.ok) state.message = result.error;
+    renderApp(state);
+    return;
+  }
+  const candidate = step.catalogueKey ? EXPERIMENT_CATALOGUE[step.catalogueKey] : null;
+  if (!candidate) return;
+  return runSingleDclCandidate(candidate.id);
 }
 
 async function runSelectedCandidateBatch(candidateIds) {
@@ -1386,7 +1417,14 @@ async function createDiscoveryRecording(variant, candidate, pass) {
   return archive;
 }
 
-async function refreshRecordings() { await reviewControls.refresh(); }
+async function refreshRecordings() {
+  const [, all] = await Promise.all([
+    reviewControls.refresh(),
+    listRecordings().catch(() => []),
+  ]);
+  controller.state.recordedVariants = new Set(all.map(item => item?.variant).filter(Boolean));
+  if (wired) renderApp(controller.state);
+}
 
 async function downloadSaved(kind) {
   try {
@@ -1822,6 +1860,25 @@ function wire() {
   document.addEventListener("dcl:run-procedure", event => { void runSingleDclCandidate(event.detail?.procedureId); });
   document.addEventListener("dcl:procedure-next", () => controller.nextFactoryProcedureStep());
   document.addEventListener("dcl:procedure-stop", () => controller.stopFactoryProcedure());
+  document.getElementById("lab-queue-stages")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-lab-step-id]");
+    if (!button || button.disabled) return;
+    void runLabQueueStep(button.dataset.labStepId);
+  });
+  document.getElementById("lab-proven-jumps")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-jump-view]");
+    if (!button) return;
+    const targetView = button.dataset.jumpView;
+    const navBtn = document.querySelector(`nav button[data-view="${targetView}"]`);
+    if (navBtn) {
+      navBtn.click();
+      return;
+    }
+    showView(targetView);
+    recordDiagnosticEvent("SCREEN_VIEW", { view: targetView }, "ui");
+    if (targetView === "codes") refreshTestHistory();
+    renderApp(controller.state);
+  });
   document.getElementById("dcl-stop-selected").addEventListener("click", () => controller.stopCandidateBatch());
   document.addEventListener("dcl:export-experiments", async () => {
     try {
@@ -1910,7 +1967,7 @@ function wire() {
   document.getElementById("saved-csv").addEventListener("click", () => downloadSaved("csv"));
   document.getElementById("saved-log").addEventListener("click", () => downloadSaved("raw"));
   reviewControls.wire();
-  const initialRecordings = reviewControls.refresh();
+  const initialRecordings = refreshRecordings();
   const initialIgnition = refreshPendingIgnition(true).catch(error => { controller.state.message = `Recording storage unavailable: ${error.message}`; renderApp(controller.state); });
   ignitionReview.wire();
   const initialTests = refreshTestHistory();
@@ -1981,8 +2038,10 @@ function wire() {
   const initialLabSec = new URLSearchParams(window.location.search).get("labSec");
   if (["explorer", "discovery", "mem", "procedures", "bridge", "reference"].includes(initialLabSec)) {
     const section = document.getElementById(`lab-sec-${initialLabSec}`);
+    const archiveDrawer = section?.closest("#lab-explorer-archive");
     const workflow = section?.closest(".lab-workflow-card");
     const advanced = section?.closest("#lab-advanced-panel");
+    if (archiveDrawer) archiveDrawer.open = true;
     if (workflow) workflow.open = true;
     if (advanced) advanced.open = true;
   }

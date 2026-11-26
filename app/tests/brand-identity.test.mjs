@@ -30,8 +30,8 @@ test("new name matches across web, Android, Capacitor and keeps the existing pac
   assert.equal(STR.shortTitle, "FORD ESCORT · SME-105");
   assert.equal(capacitor.appId, "com.maximizotech.sme105dclstudio");
   assert.match(build, /applicationId "com\.maximizotech\.sme105dclstudio"/);
-  assert.equal(APP_VERSION, "2.3.0");
-  assert.match(build, /versionCode\s+33/);
+  assert.equal(APP_VERSION, "2.3.1");
+  assert.match(build, /versionCode\s+34/);
 });
 
 test("official Basita assets are pinned, unchanged, and offline", () => {

@@ -17,6 +17,7 @@ import { saveOrShare } from "./exports.js";
 import { listRecordings, recordingBlob } from "./recording.js";
 import { normalizeDashboardPrefs, normalizeDashboardDensity, normalizeDashboardColumns, dashboardSensors, dashboardChannels, dashboardSensor, reorderedPins } from "./dashboard-layout.js";
 import { chartPoints, chartEnvelope, chartBounds, sensorSamplesFromCsv } from "./chart-series.js";
+import { ECU_MODE_EXIT_GUIDE, LAB_STAGES, PROVEN_TAB_LINKS, labQueueSteps, labStepState } from "./lab-plan.js";
 
 const $ = (id) => document.getElementById(id);
 const cardNodes = new Map();
@@ -1313,6 +1314,168 @@ function renderEcuStatus(node, ecu) {
   node.innerHTML = `<h3>ECU Status (IW1)</h3><p><strong>Active DIAGMODE:</strong> ${modeLabel(ecu.currentMode)} · <strong>Next:</strong> ${modeLabel(ecu.nextMode)}</p><p><strong>ROM ID:</strong> ${rom} · <strong>DMR Base:</strong> ${ecu.dmrBase == null ? "—" : ecu.dmrBase.toString(16).toUpperCase().padStart(4, "0")}</p><p><strong>DCL Flags:</strong> ${ecu.dclFlags == null ? "—" : ecu.dclFlags.toString(16).toUpperCase().padStart(4, "0")} · <span class="tag">Self-Test Complete (Bit 14): ${ecu.selfTestComplete == null ? "Unknown" : ecu.selfTestComplete ? "Set" : "Clear"}</span></p><p><strong>IW1 Mode Verification:</strong> ${current}${ecu.modeAccepted ? " · requested mode observed in IW1" : ""}</p><small>Mode verification reflects IW1 observations and is separate from firmware ecu_verified.</small>`;
 }
 
+const KEY_TONE_CLASSES = Object.freeze({
+  neutral: "chip-key-none",
+  info: "chip-key-cold",
+  accent: "chip-key-chain",
+  warn: "chip-key-warn",
+  danger: "chip-key-required",
+});
+
+let labQueueDocument = null;
+let labQueueNodes = null;
+
+function buildLabModeGuide(guide) {
+  const heading = document.createElement("h4");
+  heading.textContent = "ECU Mode Exit & Key-Cycle Rules";
+  const list = document.createElement("ul");
+  for (const rule of ECU_MODE_EXIT_GUIDE) {
+    const item = document.createElement("li");
+    const strong = document.createElement("strong");
+    strong.textContent = `${rule.title}: `;
+    item.append(strong, rule.text);
+    list.append(item);
+  }
+  guide.replaceChildren(heading, list);
+}
+
+function buildLabProvenJumps(container) {
+  const buttons = PROVEN_TAB_LINKS.map((link) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "secondary";
+    btn.dataset.jumpView = link.targetTab;
+    const label = document.createElement("strong");
+    label.textContent = link.title;
+    const detail = document.createElement("small");
+    detail.textContent = link.targetTab === "live"
+      ? "LIVE / LIVE2 / LIVE3 / ALL"
+      : "260E / 26A4 / KOEO / KOER / Output State / Clear";
+    btn.append(label, document.createElement("br"), detail);
+    return btn;
+  });
+  container.replaceChildren(...buttons);
+}
+
+function buildLabQueueStages(container) {
+  const stepById = new Map(labQueueSteps().map(step => [step.id, step]));
+  const nodes = new Map();
+  const stageSections = LAB_STAGES.map((stage) => {
+    const section = document.createElement("section");
+    section.className = "lab-stage";
+    section.dataset.stageId = stage.id;
+
+    const header = document.createElement("div");
+    header.className = "lab-stage-header";
+    const title = document.createElement("h4");
+    title.textContent = stage.title;
+    const badge = document.createElement("span");
+    badge.className = "lab-stage-badge";
+    badge.textContent = `Stage ${stage.order} · ${stage.steps.length} ${stage.steps.length === 1 ? "test" : "tests"}`;
+    header.append(title, badge);
+
+    const summary = document.createElement("p");
+    summary.className = "help";
+    summary.textContent = stage.summary;
+
+    const list = document.createElement("div");
+    list.className = "lab-queue-list";
+
+    for (const rawStep of stage.steps) {
+      const step = stepById.get(rawStep.id) || rawStep;
+      const card = document.createElement("article");
+      card.className = "lab-step-card";
+      card.dataset.stepId = step.id;
+
+      const num = document.createElement("span");
+      num.className = "lab-step-num";
+      num.textContent = String(step.order).padStart(2, "0");
+
+      const main = document.createElement("div");
+      main.className = "lab-step-main";
+      const stepTitle = document.createElement("h5");
+      stepTitle.className = "lab-step-title";
+      stepTitle.textContent = step.title;
+      const hex = document.createElement("span");
+      hex.className = "lab-step-hex";
+      hex.textContent = step.hex;
+      const goal = document.createElement("p");
+      goal.textContent = step.goal;
+      main.append(stepTitle, hex, goal);
+
+      const meta = document.createElement("div");
+      meta.className = "lab-step-meta";
+      const stateChip = document.createElement("span");
+      stateChip.className = "chip-state";
+      stateChip.textContent = step.vehicleStateMeta?.pill || "Key ON · Engine OFF";
+      const keyChip = document.createElement("span");
+      keyChip.className = KEY_TONE_CLASSES[step.keyCycleMeta?.tone] || "chip-key-none";
+      keyChip.textContent = step.keyCycleMeta?.shortLabel || "No key-off";
+      keyChip.title = step.keyCycleMeta?.detail || "";
+      const recordedChip = document.createElement("span");
+      recordedChip.className = "chip-recorded";
+      recordedChip.textContent = "Recorded";
+      recordedChip.hidden = true;
+      meta.append(stateChip, keyChip, recordedChip);
+
+      const actions = document.createElement("div");
+      actions.className = "lab-step-actions";
+      const runBtn = document.createElement("button");
+      runBtn.type = "button";
+      runBtn.className = "primary";
+      runBtn.dataset.labStepId = step.id;
+      runBtn.textContent = "Run";
+      actions.append(runBtn);
+
+      card.append(num, main, meta, actions);
+      list.append(card);
+      nodes.set(step.id, { step, runBtn, recordedChip });
+    }
+
+    section.append(header, summary, list);
+    return section;
+  });
+  container.replaceChildren(...stageSections);
+  return nodes;
+}
+
+export function renderLabQueue(state) {
+  const guide = $("lab-mode-guide");
+  const jumps = $("lab-proven-jumps");
+  const stages = $("lab-queue-stages");
+  const doc = guide?.ownerDocument || jumps?.ownerDocument || stages?.ownerDocument || null;
+  if (!doc) return;
+
+  if (doc !== labQueueDocument) {
+    labQueueDocument = doc;
+    labQueueNodes = null;
+  }
+
+  if (guide && !guide.childElementCount) buildLabModeGuide(guide);
+  if (jumps && !jumps.childElementCount) buildLabProvenJumps(jumps);
+  if (stages) {
+    if (!labQueueNodes || !stages.childElementCount) {
+      labQueueNodes = buildLabQueueStages(stages);
+    }
+    const stepCtx = {
+      connected: state?.link === "ready",
+      busy: state?.phase !== "idle" || !!state?.combined?.active,
+      recovering: !!state?.recovering,
+      reviewActive: !!state?.review?.active,
+      fw: state?.transport === "demo" ? null : (state?.status?.fields?.fw ?? null),
+      recordedVariants: state?.recordedVariants ?? null,
+    };
+    for (const entry of labQueueNodes.values()) {
+      const stepState = labStepState(entry.step, stepCtx);
+      entry.runBtn.disabled = !stepState.canRun;
+      entry.runBtn.title = stepState.canRun
+        ? stepState.keyCycleMeta.label
+        : (stepState.reason || "Unavailable");
+      entry.recordedChip.hidden = !stepState.recorded;
+    }
+  }
+}
+
 export function render(state) {
   latestState = state;
   // retained_hold is not idle, so Stop stays available and vehicle actions stay disabled.
@@ -1366,6 +1529,7 @@ export function render(state) {
   renderSettings(state);
   renderEcuStatus($("ecu-status-live"), state.ecuStatus);
   renderEcuStatus($("ecu-status-diagnostics"), state.ecuStatus);
+  renderLabQueue(state);
   const listen = $("listen-9600"); if (listen) listen.disabled = !linked || busy || !!state.recovering || !!state.review?.active || (fields.fw && Number(fields.fw) < 30);
   const observe = $("observe-2400"); if (observe) observe.disabled = !linked || busy || !!state.recovering || !!state.review?.active || fields.tx2_bench_pass !== "1" || fields.observe_used !== "0";
   const passiveStatus = $("passive-monitor-status");

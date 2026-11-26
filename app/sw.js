@@ -1,8 +1,8 @@
-const CACHE_NAME = 'eeciv-v2.3.0';
+const CACHE_NAME = 'eeciv-v2.3.1';
 const FILES = [
   "./",
   "./index.html",
-  "./styles.css?v=22",
+  "./styles.css?v=24",
   "./manifest.webmanifest",
   "./brand/logos/basita-ar-dark.svg",
   "./brand/logos/basita-ar-light.svg",
@@ -37,8 +37,9 @@ const FILES = [
   "./icons/nav-settings.svg",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
-  "./js/app.js?v=33",
+  "./js/app.js?v=34",
   "./js/ui.js",
+  "./js/lab-plan.js",
   "./js/strings.js",
   "./js/protocol.js",
   "./js/session.js",

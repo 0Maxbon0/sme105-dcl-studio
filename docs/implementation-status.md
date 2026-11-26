@@ -1,10 +1,10 @@
 # SME105 DCL Studio — current implementation status
 
-**Current installed pair: 26 November 2026,** Android **v2.3.0 / build 33** and ESP32 firmware **v32** (`esp32dev_ble`). Bench flash of v32 BLE, in-place app install, and isolated bench Phone + ESP32 BLE E2E are verified; vehicle ECU response on the car for the new v32 profiles remains unverified until vehicle testing. See the [main README](../README.md). The 9 November 2026 rows below are historical. Old release reports document their own dates.
+**Current installed pair: 26 November 2026,** Android **v2.3.1 / build 34** and ESP32 firmware **v32** (`esp32dev_ble`). Bench flash of v32 BLE, in-place app install, and isolated bench Phone + ESP32 BLE checks are verified; vehicle ECU response on the car for the new v32 profiles remains unverified until vehicle testing. See the [main README](../README.md). The 9 November 2026 rows below are historical. Old release reports document their own dates.
 
 | Area | Status | Verification boundary |
 | --- | --- | --- |
-| Native Android application | **v2.3.0 / build 33 installed in place (26 Nov 2026)** | Verified cert match + `adb install -r` on Samsung Galaxy A52s; saved IndexedDB recordings retained; bench BLE E2E passed. |
+| Native Android application | **v2.3.1 / build 34 installed in place (26 Nov 2026)** | Verified cert match + `adb install -r` on Samsung Galaxy A52s; saved IndexedDB recordings retained; ordered Lab queue & moved Output State Check verified. |
 | ESP32 firmware (`esp32dev_ble`) | **v32 BLE flashed & bench-verified (26 Nov 2026)** | Pre-flash 4 MB backup saved; USB `fw=32 profile=BLE`, `TX2_BENCH`, zero-TX `LISTEN_9600`, 2x BT cycles, and `REBOOT` verified on isolated bench. Wi-Fi `esp32dev` compiled cleanly. |
 | Direct ESP32 Hotspot | **Owner-reported bench PASS** | Phone paired to ESP32 without router; on isolated output demonstration, local LEDs lit; user accepted result |
 | One user-visible password | **Implemented** | WPA2 association plus internally PBKDF2-derived TCP `AUTH`; token UI removed |
