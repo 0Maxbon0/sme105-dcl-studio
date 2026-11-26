@@ -752,3 +752,52 @@ test("IW1 modeAccepted recognizes all requested variants and requestReboot check
   assert.equal(bleReboot.controller.requestReboot().ok, true);
   assert.equal(bleReboot.sent.at(-1), "STATUS");
 });
+
+test("remote BLE and Wi-Fi transports allow consecutive reads when only usb_skipped is nonzero", () => {
+  for (const transport of ["ble", "wifi"]) {
+    const { controller, sent } = harness();
+    controller.onConnected("SME105-DCL", transport);
+    if (transport === "ble") controller.handleLine("AUTH OK transport=BLE");
+    controller.handleLine(EXPECTED_HELLO);
+    controller.handleLine(EXPECTED_PINS);
+    controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 out_overflow=0 transport_lost=0 usb_skipped=24604 fw=33 pad_evidence=2");
+
+    assert.equal(controller.requestVehicle("DMR_RAM2").ok, true, transport);
+    controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 out_overflow=0 transport_lost=0 usb_skipped=24604 fw=33 pad_evidence=2");
+    assert.equal(sent.at(-1), "ARM_DMR_RAM2", `${transport} must arm even with usb_skipped=24604`);
+    controller.handleLine("EVENT read_armed variant=DMR_RAM2 valid_ms=15000 no_tx_yet=1");
+    assert.equal(sent.at(-1), "READ_DMR_RAM2", transport);
+    controller.handleLine("EVENT session=READ_CANDIDATE epoch=1 boot_id=6C1B2819 session_id=8C0B13F8");
+    for (const [slot, word] of ["01B0", "FF5F", "42A6", "00A0"].entries()) {
+      controller.handleLine(`TX_PAD slot=${slot} expected=${word} observed=${word} tx_us=${1000 + slot * 3000} done_us=${3000 + slot * 3000} match=1 evidence=2 epoch=1 boot_id=6C1B2819 tx_seq=${slot + 1} block=0 complete=1`);
+    }
+    controller.handleLine("END reason=16 ro_bytes=0 ro_lost=0 uart_errors=0 evidence=2 epoch=1 boot_id=6C1B2819 witness_started=64 witness_verified=64 pad_verified=4 words_started=4 DE=LOW");
+    assert.equal(controller.state.lastSession.verdict.valid, true, transport);
+
+    // Consecutive read with usb_skipped=24604 still works; out_overflow or transport_lost still blocks.
+    assert.equal(controller.requestVehicle("PID_SCAN_1").ok, true, transport);
+    controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 out_overflow=0 transport_lost=0 usb_skipped=24604 fw=33 pad_evidence=2");
+    assert.equal(sent.at(-1), "ARM_PID_SCAN_1", transport);
+    controller.requestStop();
+    controller.handleLine("EVENT stop=idle DE=LOW");
+
+    assert.equal(controller.requestVehicle("PID_SCAN_2").ok, true, transport);
+    controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=1 fault=0 out_overflow=0 transport_lost=0 usb_skipped=24604 fw=33 pad_evidence=2");
+    assert.equal(controller.state.lastSession.verdict.status, "BRIDGE_READ_ALREADY_USED", transport);
+
+    assert.equal(controller.requestVehicle("PID_SCAN_3").ok, true, transport);
+    controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 armed=NONE out_overflow=1 transport_lost=0 usb_skipped=24604 fw=33 pad_evidence=2");
+    assert.equal(sent.at(-1), "STATUS", transport);
+    assert.equal(controller.state.restartOffer, true, transport);
+  }
+
+  const usb = harness();
+  usb.controller.onConnected("USB0", "usb");
+  usb.controller.handleLine(EXPECTED_HELLO);
+  usb.controller.handleLine(EXPECTED_PINS);
+  usb.controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 armed=NONE out_overflow=0 transport_lost=0 usb_skipped=1 fw=33 pad_evidence=2");
+  assert.equal(usb.controller.requestVehicle("LIVE").ok, true);
+  usb.controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 armed=NONE out_overflow=0 transport_lost=0 usb_skipped=1 fw=33 pad_evidence=2");
+  assert.equal(usb.sent.some(c => c.startsWith("ARM_")), false);
+  assert.equal(usb.controller.state.restartOffer, true);
+});

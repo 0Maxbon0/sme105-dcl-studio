@@ -40,30 +40,33 @@ test("ECU_MODE_EXIT_GUIDE, KEY_CYCLE_RULES, VEHICLE_STATES, and PROVEN_TAB_LINKS
   assert.deepEqual(PROVEN_TAB_LINKS.map(link => link.targetTab), ["live", "codes"]);
   assert.match(PROVEN_TAB_LINKS[0].items.join(" "), /4196→21F6/);
   assert.match(PROVEN_TAB_LINKS[1].items.join(" "), /0291/);
+  assert.match(PROVEN_TAB_LINKS[1].items.join(" "), /KOEO_ALT \(2594/);
 });
 
-test("LAB_STAGES and labQueueSteps define exact 1..14 sequential ordering with zero duplicates or excluded commands", () => {
+test("LAB_STAGES and labQueueSteps define exact 1..16 sequential ordering with zero duplicates or excluded commands", () => {
   assert.equal(LAB_STAGES.length, 4);
-  assert.deepEqual(LAB_STAGES.map(stage => stage.id), ["baseline", "discovery", "controlled", "sticky"]);
+  assert.deepEqual(LAB_STAGES.map(stage => stage.id), ["pid_discovery", "dmr_discovery", "controlled", "sticky"]);
 
   const steps = labQueueSteps();
-  assert.equal(steps.length, 14);
+  assert.equal(steps.length, 16);
   assert.deepEqual(
     steps.map(step => step.order),
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
   );
   assert.deepEqual(
     steps.map(step => step.id),
     [
-      "LISTEN_9600",
-      "ECU_STATUS",
+      "PID_SCAN_1",
+      "PID_SCAN_2",
+      "PID_SCAN_3",
+      "PID_SCAN_4",
+      "PID_SCAN_5",
       "PIDMAP_23",
-      "DMR_REG",
-      "DMR_RAM0",
       "DMR_RAM1",
-      "DMRMAP",
+      "DMR_RAM2",
+      "DMR_RAM3",
       "BOTH",
-      "KOEO_ALT",
+      "ECU_STATUS",
       "STOP_PID_FLOW",
       "CLEAR_A1",
       "CLEAR_F4",
@@ -131,15 +134,8 @@ test("Stage 4 contains OFF and CHANGE_BAUD with keyCycle === required_after", ()
 test("labStepState gates firmware versions, connection, busy, recovering, reviewActive, and recordedVariants", () => {
   const steps = Object.fromEntries(labQueueSteps().map(step => [step.id, step]));
 
-  // Firmware gating: LISTEN_9600 requires fw >= 30.
-  assert.equal(labStepState(steps.LISTEN_9600, { connected: true, fw: 29 }).supported, false);
-  assert.equal(labStepState(steps.LISTEN_9600, { connected: true, fw: 29 }).canRun, false);
-  assert.match(labStepState(steps.LISTEN_9600, { connected: true, fw: 29 }).reason, /v30\+/);
-  assert.equal(labStepState(steps.LISTEN_9600, { connected: true, fw: 30 }).supported, true);
-  assert.equal(labStepState(steps.LISTEN_9600, { connected: true, fw: 30 }).canRun, true);
-
-  // Firmware gating: PIDMAP_23 and DMR_* require fw >= 32.
-  for (const id of ["PIDMAP_23", "DMR_REG", "DMR_RAM0", "DMR_RAM1"]) {
+  // Firmware gating: PIDMAP_23 and DMR_RAM1 require fw >= 32.
+  for (const id of ["PIDMAP_23", "DMR_RAM1"]) {
     const lowFw = labStepState(steps[id], { connected: true, fw: 31 });
     assert.equal(lowFw.supported, false, `${id} should reject fw 31`);
     assert.equal(lowFw.canRun, false, `${id} should not run on fw 31`);
@@ -148,6 +144,19 @@ test("labStepState gates firmware versions, connection, busy, recovering, review
     const okFw = labStepState(steps[id], { connected: true, fw: 32 });
     assert.equal(okFw.supported, true, `${id} should support fw 32`);
     assert.equal(okFw.canRun, true, `${id} should run on fw 32`);
+    assert.equal(okFw.reason, "");
+  }
+
+  // Firmware gating: PID_SCAN_1..5 and DMR_RAM2..3 require fw >= 33.
+  for (const id of ["PID_SCAN_1", "PID_SCAN_2", "PID_SCAN_3", "PID_SCAN_4", "PID_SCAN_5", "DMR_RAM2", "DMR_RAM3"]) {
+    const lowFw = labStepState(steps[id], { connected: true, fw: 32 });
+    assert.equal(lowFw.supported, false, `${id} should reject fw 32`);
+    assert.equal(lowFw.canRun, false, `${id} should not run on fw 32`);
+    assert.match(lowFw.reason, /v33\+/);
+
+    const okFw = labStepState(steps[id], { connected: true, fw: 33 });
+    assert.equal(okFw.supported, true, `${id} should support fw 33`);
+    assert.equal(okFw.canRun, true, `${id} should run on fw 33`);
     assert.equal(okFw.reason, "");
   }
 
@@ -184,15 +193,15 @@ test("labStepState gates firmware versions, connection, busy, recovering, review
   assert.equal(recSet.vehicleStateMeta.pill, "Key ON · Engine OFF");
 
   assert.equal(
-    labStepState(steps.DMRMAP, { connected: true, fw: 32, recordedVariants: ["DMRMAP"] }).recorded,
+    labStepState(steps.PIDMAP_23, { connected: true, fw: 33, recordedVariants: ["PIDMAP_23"] }).recorded,
     true,
   );
   assert.equal(
-    labStepState(steps.DMRMAP, { connected: true, fw: 32, recordedVariants: { DMRMAP: true } }).recorded,
+    labStepState(steps.PIDMAP_23, { connected: true, fw: 33, recordedVariants: { PIDMAP_23: true } }).recorded,
     true,
   );
   assert.equal(
-    labStepState(steps.DMRMAP, { connected: true, fw: 32, recordedVariants: new Set() }).recorded,
+    labStepState(steps.PIDMAP_23, { connected: true, fw: 33, recordedVariants: new Set() }).recorded,
     false,
   );
 });

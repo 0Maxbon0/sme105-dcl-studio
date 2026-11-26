@@ -35,6 +35,10 @@ const expected = {
   CYLINDER_BALANCE_TEST: ["procedure", "FACTORY_PROCEDURE"],
   PIDMAP_23: ["235E", "READ_ONLY"], DMR_REG: ["42A6 / 22C6", "READ_ONLY"],
   DMR_RAM0: ["42A6 / 22C6", "READ_ONLY"], DMR_RAM1: ["42A6 / 22C6", "READ_ONLY"],
+  DMR_RAM2: ["42A6 / 22C6", "READ_ONLY"], DMR_RAM3: ["42A6 / 22C6", "READ_ONLY"],
+  PID_SCAN_1: ["4196 / 21F6", "READ_ONLY"], PID_SCAN_2: ["4196 / 21F6", "READ_ONLY"],
+  PID_SCAN_3: ["4196 / 21F6", "READ_ONLY"], PID_SCAN_4: ["4196 / 21F6", "READ_ONLY"],
+  PID_SCAN_5: ["4196 / 21F6", "READ_ONLY"],
   LHBH1_46: ["466E", "STATE_CHANGING"], LHBH1_43: ["433E", "STATE_CHANGING"], LHBH1_45: ["45F4", "STATE_CHANGING"],
 };
 
@@ -84,7 +88,10 @@ test("catalogue search and category/firmware filters match names and hexadecimal
   assert.ok(filterDclCatalogue({ category: "SELF_TEST" }).every(item => item.classification === "SELF_TEST"));
   assert.ok(filterDclCatalogue({ category: "FACTORY_PROCEDURE" }).every(item => item.classification === "FACTORY_PROCEDURE"));
   assert.ok(filterDclCatalogue({ firmwareStatus: "SUPPORTED", firmwareVersion: "27" }).every(item => item.sendable));
-  assert.deepEqual(filterDclCatalogue({ firmwareStatus: "DEFERRED", firmwareVersion: "27" }).map(item => item.id), ["MEM_OFF0", "PIDMAP_23", "DMR_REG", "DMR_RAM0", "DMR_RAM1"]);
+  assert.deepEqual(filterDclCatalogue({ firmwareStatus: "DEFERRED", firmwareVersion: "27" }).map(item => item.id), [
+    "MEM_OFF0", "PIDMAP_23", "DMR_REG", "DMR_RAM0", "DMR_RAM1", "DMR_RAM2", "DMR_RAM3",
+    "PID_SCAN_1", "PID_SCAN_2", "PID_SCAN_3", "PID_SCAN_4", "PID_SCAN_5",
+  ]);
   assert.equal(filterDclCatalogue({ firmwareStatus: "DEFERRED", firmwareVersion: "27" })[0].requiredFirmwareVersion, 28);
   assert.ok(filterDclCatalogue({ firmwareStatus: "DEFERRED", firmwareVersion: "24" }).every(item => item.requiredFirmwareVersion > 24));
   assert.equal(filterDclCatalogue({ category: "CONFIG_CHANGE" }).some(item => item.id === "CHANGE_BAUD"), true);

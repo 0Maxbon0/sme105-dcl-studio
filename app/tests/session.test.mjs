@@ -249,3 +249,38 @@ test("DCL discovery probes verify the exact fixed request words in v24 pad evide
     assert.equal(verdict.witnessStatus, "SESSION_BOUND", variant);
   }
 });
+
+test("v33 unified 8-hex boot_id provenance passes for matching transcripts and rejects mismatches", () => {
+  for (const [variant, command] of [
+    ["PIDMAP_23", "235E"],
+    ["DMR_REG", "42A6"],
+    ["DMR_RAM2", "42A6"],
+    ["DMR_RAM3", "42A6"],
+    ["PID_SCAN_1", "4196"],
+    ["PID_SCAN_5", "4196"],
+  ]) {
+    const expected = ["01B0", "FF5F", command, "00A0"];
+    const pads = expected.map((word, slot) =>
+      `TX_PAD slot=${slot} expected=${word} observed=${word} tx_us=${1000 + slot * 3000} done_us=${3000 + slot * 3000} match=1 evidence=2 epoch=1 boot_id=6C1B2819 tx_seq=${slot + 1} block=0 complete=1`);
+    const lines = [
+      "EVENT session=READ_CANDIDATE epoch=1 boot_id=6C1B2819 session_id=8C0B13F8",
+      ...pads,
+      "RX t_us=16000 byte=AA",
+      "END reason=16 ro_bytes=1 ro_lost=0 uart_errors=0 evidence=2 epoch=1 boot_id=6C1B2819 witness_started=64 witness_verified=64 pad_verified=4 words_started=4 ecu_verified=0 dtc_verified=0 DE=LOW",
+    ];
+    const verdict = sessionVerdict(feed(lines.join("\n")), { variant, requireVersioned: true });
+    assert.equal(verdict.valid, true, variant);
+    assert.equal(verdict.witnessStatus, "SESSION_BOUND", variant);
+  }
+
+  for (const badBoot of ["6C1B281A", "6c1b2819", "6C1B281"]) {
+    const pads = ["01B0", "FF5F", "4196", "00A0"].map((word, slot) =>
+      `TX_PAD slot=${slot} expected=${word} observed=${word} tx_us=${1000 + slot * 3000} done_us=${3000 + slot * 3000} match=1 evidence=2 epoch=1 boot_id=${slot === 0 ? badBoot : "6C1B2819"} tx_seq=${slot + 1} block=0 complete=1`);
+    const verdict = sessionVerdict(feed([
+      "EVENT session=READ_CANDIDATE epoch=1 boot_id=6C1B2819 session_id=8C0B13F8",
+      ...pads,
+      "END reason=16 ro_bytes=0 ro_lost=0 uart_errors=0 evidence=2 epoch=1 boot_id=6C1B2819 witness_started=4 witness_verified=4 pad_verified=4 words_started=4 DE=LOW",
+    ].join("\n")), { variant: "PID_SCAN_1", requireVersioned: true });
+    assert.equal(verdict.valid, false, badBoot);
+  }
+});

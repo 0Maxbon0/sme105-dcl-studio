@@ -22,8 +22,8 @@ function connected(fault = "0") {
   return { controller, sent };
 }
 
-test("App 2.3.1 exposes v32 fixed read profiles and rejects them on v30/v31", () => {
-  assert.equal(VERSION, "2.3.1");
+test("App 2.3.2 exposes v32 fixed read profiles and rejects them on v30/v31", () => {
+  assert.equal(VERSION, "2.3.2");
   assert.equal(VARIANTS.PIDMAP_23.timeoutMs, 13000);
   assert.equal(VARIANTS.PIDMAP_23.expectMs, 10000);
   for (const id of ["PIDMAP_23", "DMR_REG", "DMR_RAM0", "DMR_RAM1"]) {

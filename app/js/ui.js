@@ -1350,7 +1350,7 @@ function buildLabProvenJumps(container) {
     const detail = document.createElement("small");
     detail.textContent = link.targetTab === "live"
       ? "LIVE / LIVE2 / LIVE3 / ALL"
-      : "260E / 26A4 / KOEO / KOER / Output State / Clear";
+      : "260E / 26A4 / KOEO / KOEO_ALT (2594) / KOER / Output State / Clear";
     btn.append(label, document.createElement("br"), detail);
     return btn;
   });

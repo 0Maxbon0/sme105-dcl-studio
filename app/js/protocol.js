@@ -1,6 +1,6 @@
 /** ASCII line protocol for the SME105 bridge. No DOM, no Bluetooth. */
 
-export const VERSION = "2.3.1";
+export const VERSION = "2.3.2";
 export const APP_VERSION = VERSION;
 
 export const NUS_SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
@@ -420,6 +420,69 @@ const EXPERIMENT_CATALOGUE_SOURCE = {
     requiredEcuState: "KEY_ON_ENGINE_OFF", repeats: true, requiresMapOrQualifier: true,
     armCommand: "ARM_DMR_RAM1", readCommand: "READ_DMR_RAM1", variantKey: "DMR_RAM1", sendable: true, blockedReason: null,
   }),
+  DMR_RAM2: Object.freeze({
+    id: "DMR_RAM2", letter: null, name: "Read DMR RAM window 2", commandWord: "42A6 / 22C6",
+    envelope: ["01B0", "FF5F", "42A6", "00A0"],
+    description: "Read-only 60-byte DMR window at 0x0141..0x017C using qualifier 14F0 and offsets 0x01..0x3C.",
+    source: "SME-105 firmware v33 fixed profile", sourceUrl: null, parityStatus: "GENERIC_MATCH",
+    evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "READ_ONLY", risk: "MEDIUM", timeoutMs: TIMEOUTS.MEM,
+    requiredEcuState: "KEY_ON_ENGINE_OFF", repeats: true, requiresMapOrQualifier: true,
+    armCommand: "ARM_DMR_RAM2", readCommand: "READ_DMR_RAM2", variantKey: "DMR_RAM2", sendable: true, blockedReason: null,
+  }),
+  DMR_RAM3: Object.freeze({
+    id: "DMR_RAM3", letter: null, name: "Read DMR RAM window 3", commandWord: "42A6 / 22C6",
+    envelope: ["01B0", "FF5F", "42A6", "00A0"],
+    description: "Read-only 60-byte DMR window at 0x0181..0x01BC using qualifier 1830 and offsets 0x01..0x3C.",
+    source: "SME-105 firmware v33 fixed profile", sourceUrl: null, parityStatus: "GENERIC_MATCH",
+    evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "READ_ONLY", risk: "MEDIUM", timeoutMs: TIMEOUTS.MEM,
+    requiredEcuState: "KEY_ON_ENGINE_OFF", repeats: true, requiresMapOrQualifier: true,
+    armCommand: "ARM_DMR_RAM3", readCommand: "READ_DMR_RAM3", variantKey: "DMR_RAM3", sendable: true, blockedReason: null,
+  }),
+  PID_SCAN_1: Object.freeze({
+    id: "PID_SCAN_1", letter: null, name: "PID discovery scan 1 (0x01..0x3C)", commandWord: "4196 / 21F6",
+    envelope: ["01B0", "FF5F", "4196", "00A0"],
+    description: "Read-only 60-PID discovery scan (0x01..0x3C) via 4196 map load and 21F6 readback; hard 10 s limit.",
+    source: "SME-105 firmware v33 fixed profile", sourceUrl: null, parityStatus: "GENERIC_MATCH",
+    evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "READ_ONLY", risk: "LOW", timeoutMs: TIMEOUTS.MEM,
+    requiredEcuState: "ANY_POWERED", repeats: true, requiresMapOrQualifier: true,
+    armCommand: "ARM_PID_SCAN_1", readCommand: "READ_PID_SCAN_1", variantKey: "PID_SCAN_1", sendable: true, blockedReason: null,
+  }),
+  PID_SCAN_2: Object.freeze({
+    id: "PID_SCAN_2", letter: null, name: "PID discovery scan 2 (0x3D..0x78)", commandWord: "4196 / 21F6",
+    envelope: ["01B0", "FF5F", "4196", "00A0"],
+    description: "Read-only 60-PID discovery scan (0x3D..0x78) via 4196 map load and 21F6 readback; hard 10 s limit.",
+    source: "SME-105 firmware v33 fixed profile", sourceUrl: null, parityStatus: "GENERIC_MATCH",
+    evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "READ_ONLY", risk: "LOW", timeoutMs: TIMEOUTS.MEM,
+    requiredEcuState: "ANY_POWERED", repeats: true, requiresMapOrQualifier: true,
+    armCommand: "ARM_PID_SCAN_2", readCommand: "READ_PID_SCAN_2", variantKey: "PID_SCAN_2", sendable: true, blockedReason: null,
+  }),
+  PID_SCAN_3: Object.freeze({
+    id: "PID_SCAN_3", letter: null, name: "PID discovery scan 3 (0x79..0xB4)", commandWord: "4196 / 21F6",
+    envelope: ["01B0", "FF5F", "4196", "00A0"],
+    description: "Read-only 60-PID discovery scan (0x79..0xB4) via 4196 map load and 21F6 readback; hard 10 s limit.",
+    source: "SME-105 firmware v33 fixed profile", sourceUrl: null, parityStatus: "GENERIC_MATCH",
+    evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "READ_ONLY", risk: "LOW", timeoutMs: TIMEOUTS.MEM,
+    requiredEcuState: "ANY_POWERED", repeats: true, requiresMapOrQualifier: true,
+    armCommand: "ARM_PID_SCAN_3", readCommand: "READ_PID_SCAN_3", variantKey: "PID_SCAN_3", sendable: true, blockedReason: null,
+  }),
+  PID_SCAN_4: Object.freeze({
+    id: "PID_SCAN_4", letter: null, name: "PID discovery scan 4 (0xB5..0xF0)", commandWord: "4196 / 21F6",
+    envelope: ["01B0", "FF5F", "4196", "00A0"],
+    description: "Read-only 60-PID discovery scan (0xB5..0xF0) via 4196 map load and 21F6 readback; hard 10 s limit.",
+    source: "SME-105 firmware v33 fixed profile", sourceUrl: null, parityStatus: "GENERIC_MATCH",
+    evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "READ_ONLY", risk: "LOW", timeoutMs: TIMEOUTS.MEM,
+    requiredEcuState: "ANY_POWERED", repeats: true, requiresMapOrQualifier: true,
+    armCommand: "ARM_PID_SCAN_4", readCommand: "READ_PID_SCAN_4", variantKey: "PID_SCAN_4", sendable: true, blockedReason: null,
+  }),
+  PID_SCAN_5: Object.freeze({
+    id: "PID_SCAN_5", letter: null, name: "PID discovery scan 5 (0xF1..0xFF)", commandWord: "4196 / 21F6",
+    envelope: ["01B0", "FF5F", "4196", "00A0"],
+    description: "Read-only 15-PID discovery scan (0xF1..0xFF) via 4196 map load and 21F6 readback; hard 10 s limit.",
+    source: "SME-105 firmware v33 fixed profile", sourceUrl: null, parityStatus: "GENERIC_MATCH",
+    evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "READ_ONLY", risk: "LOW", timeoutMs: TIMEOUTS.MEM,
+    requiredEcuState: "ANY_POWERED", repeats: true, requiresMapOrQualifier: true,
+    armCommand: "ARM_PID_SCAN_5", readCommand: "READ_PID_SCAN_5", variantKey: "PID_SCAN_5", sendable: true, blockedReason: null,
+  }),
   REF_46_SENSOR_SUBSTITUTION: Object.freeze({ id: "LHBH1_46", letter: null, name: "46H A/D Sensor Substitution (reference only)", commandWord: "466E", envelope: null, description: "LHBH1 ch.13 reference. Blocked pending verified DMR/KAM readback; calibration tuning uses the J3 port.", source: "LHBH1 Diagnostic Command Tables, ch.13", sourceUrl: null, parityStatus: "NOT_APPLICABLE", evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "STATE_CHANGING", risk: "CRITICAL", timeoutMs: 0, requiredEcuState: "KEY_ON_ENGINE_OFF", repeats: false, requiresMapOrQualifier: true, armCommand: null, readCommand: null, variantKey: null, sendable: false, blockedReason: "Unverified state-modifying mode; requires verified DMR/KAM readback first. Calibration tuning uses the J3 port." }),
   REF_43_KAM_DOWNLOAD: Object.freeze({ id: "LHBH1_43", letter: null, name: "43H Limited RAM/KAM Download (reference only)", commandWord: "433E", envelope: null, description: "LHBH1 ch.13 reference. Blocked pending verified DMR/KAM readback; calibration tuning uses the J3 port.", source: "LHBH1 Diagnostic Command Tables, ch.13", sourceUrl: null, parityStatus: "NOT_APPLICABLE", evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "STATE_CHANGING", risk: "CRITICAL", timeoutMs: 0, requiredEcuState: "KEY_ON_ENGINE_OFF", repeats: false, requiresMapOrQualifier: true, armCommand: null, readCommand: null, variantKey: null, sendable: false, blockedReason: "Unverified state-modifying mode; requires verified DMR/KAM readback first. Calibration tuning uses the J3 port." }),
   REF_45_BACKGROUND_VECTOR: Object.freeze({ id: "LHBH1_45", letter: null, name: "45H Background Execution Vector (reference only)", commandWord: "45F4", envelope: null, description: "LHBH1 ch.13 reference. Blocked pending verified DMR/KAM readback; calibration tuning uses the J3 port.", source: "LHBH1 Diagnostic Command Tables, ch.13", sourceUrl: null, parityStatus: "NOT_APPLICABLE", evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "STATE_CHANGING", risk: "CRITICAL", timeoutMs: 0, requiredEcuState: "KEY_ON_ENGINE_OFF", repeats: false, requiresMapOrQualifier: true, armCommand: null, readCommand: null, variantKey: null, sendable: false, blockedReason: "Unverified state-modifying mode; requires verified DMR/KAM readback first. Calibration tuning uses the J3 port." }),
@@ -451,6 +514,7 @@ const EXPANDED_FIRMWARE_CANDIDATES = new Set([
 ]);
 
 function minimumFirmwareFor(candidate) {
+  if (["DMR_RAM2", "DMR_RAM3", "PID_SCAN_1", "PID_SCAN_2", "PID_SCAN_3", "PID_SCAN_4", "PID_SCAN_5"].includes(candidate.id)) return 33;
   if (["PIDMAP_23", "DMR_REG", "DMR_RAM0", "DMR_RAM1"].includes(candidate.id)) return 32;
   if (candidate.id === "MEM_OFF0") return 28;
   if (BASELINE_FIRMWARE_CANDIDATES.has(candidate.id)) return 21;
@@ -644,6 +708,13 @@ export const VARIANTS = {
   DMR_REG: { command: "DMR_REG", kind: "memory", label: "DMR registers", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
   DMR_RAM0: { command: "DMR_RAM0", kind: "memory", label: "DMR RAM 0", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
   DMR_RAM1: { command: "DMR_RAM1", kind: "memory", label: "DMR RAM 1", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
+  DMR_RAM2: { command: "DMR_RAM2", kind: "memory", label: "DMR RAM 2", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
+  DMR_RAM3: { command: "DMR_RAM3", kind: "memory", label: "DMR RAM 3", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
+  PID_SCAN_1: { command: "PID_SCAN_1", kind: "probe", label: "PID scan 1 (0x01..0x3C)", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
+  PID_SCAN_2: { command: "PID_SCAN_2", kind: "probe", label: "PID scan 2 (0x3D..0x78)", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
+  PID_SCAN_3: { command: "PID_SCAN_3", kind: "probe", label: "PID scan 3 (0x79..0xB4)", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
+  PID_SCAN_4: { command: "PID_SCAN_4", kind: "probe", label: "PID scan 4 (0xB5..0xF0)", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
+  PID_SCAN_5: { command: "PID_SCAN_5", kind: "probe", label: "PID scan 5 (0xF1..0xFF)", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
   LISTEN_9600: { command: "LISTEN_9600", kind: "passive", label: "Passive 9600 listen", timeoutMs: TIMEOUTS.DCL_PROBE, expectMs: 10000 },
   OBSERVE: { command: "OBSERVE", kind: "passive", label: "2400-baud observe", timeoutMs: TIMEOUTS.DCL_PROBE, expectMs: 10000 },
   OFF: { command: "OFF", kind: "offline", label: "OFF", timeoutMs: TIMEOUTS.OFF, expectMs: 15000 },
@@ -862,6 +933,10 @@ export function parseLine(line) {
   if (raw.startsWith("EVENT live_pid_map")) {
     const fields = parseFields(raw);
     return { type: "pid_map", raw, set: fields.set || "", sent: num(fields, "sent"), verified: num(fields, "verified"), fields };
+  }
+  if (raw.startsWith("EVENT pid_scan_map")) {
+    const fields = parseFields(raw);
+    return { type: "pid_scan_map", raw, profile: fields.profile || "", sent: num(fields, "sent"), verified: num(fields, "verified"), pids: num(fields, "pids"), fields };
   }
   if (raw.startsWith("H2400 ") || raw.startsWith("EVENT ")) return { type: "event", raw, fields: parseFields(raw) };
   return { type: "other", raw };

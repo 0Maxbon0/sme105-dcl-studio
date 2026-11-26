@@ -3,7 +3,7 @@ import { listRecordings, getRecordingNotes, saveRecordingNotes, attachRecordingA
 import { parseRawTranscript, analyzeMemCycles, classifyCycles, decodeSelfTestMarkers, filterFrames, renderFrameInspectorCards } from "./frame-inspector.js";
 import { compareCaptures, compareReferencePair, exportComparisonJson, exportComparisonCsv } from "./capture-comparison.js";
 import { saveOrShare } from "./exports.js";
-import { decodeDmrBlocks, decodePidMapBlocks } from "./dmr-decoder.js";
+import { decodeAdPairs, decodeDmrBlocks, decodePidMapBlocks, decodePidScanBlocks } from "./dmr-decoder.js";
 import { groupStatusBlocks, formatEcuStatusPanel } from "./cart-status.js";
 
 export { classifyCycles } from "./frame-inspector.js";
@@ -272,7 +272,9 @@ export function initAnalysisUI({
       dataBox.replaceChildren();
       const blocks = groupStatusBlocks(frames);
       const dmr = decodeDmrBlocks({ blocks }, variant);
+      const adPairs = decodeAdPairs(dmr.values);
       const pidMap = decodePidMapBlocks({ blocks });
+      const pidScan = String(variant || "").toUpperCase().startsWith("PID_SCAN_") ? decodePidScanBlocks({ blocks }, variant) : { pids: [] };
       if (dmr.values.length) {
         const title = textNode(document, "p", "Observed raw unscaled bytes — no inferred sensor names");
         title.className = "help";
@@ -295,6 +297,20 @@ export function initAnalysisUI({
         table.append(head, body); dataBox.append(table);
         changedOnly.addEventListener("change", () => rows.forEach(row => { row.hidden = changedOnly.checked && row.dataset.changed !== "true"; }));
       }
+      if (adPairs.pairs.length) {
+        dataBox.append(textNode(document, "h4", "10-bit 8061 A/D Pair Preview"));
+        dataBox.append(textNode(document, "p", adPairs.evidenceStatus, "help"));
+        const table = document.createElement("table"); table.className = "dcl-matrix-table";
+        table.innerHTML = "<thead><tr><th>Address pair</th><th>Lo / Hi</th><th>Count10</th><th>Volts</th><th>Changed</th></tr></thead>";
+        const body = document.createElement("tbody");
+        adPairs.pairs.forEach(pair => {
+          const tr = document.createElement("tr");
+          const cells = [pair.hexAddress, `${pair.lo.toString(16).toUpperCase().padStart(2, "0")} / ${pair.hi.toString(16).toUpperCase().padStart(2, "0")}`, pair.count10, `${pair.volts.toFixed(3)} V`, pair.changed ? "Changed" : "Stable"];
+          cells.forEach(cell => { const td = document.createElement("td"); td.textContent = String(cell); tr.append(td); });
+          body.append(tr);
+        });
+        table.append(body); dataBox.append(table);
+      }
       if (pidMap.pids.length) {
         dataBox.append(textNode(document, "h4", "PID Map Discovery"));
         const table = document.createElement("table"); table.className = "dcl-matrix-table";
@@ -303,7 +319,36 @@ export function initAnalysisUI({
         pidMap.pids.forEach(item => { const tr=document.createElement("tr"); const a=document.createElement("td"); a.textContent=`0x${item.hex}`; const b=document.createElement("td"); b.textContent=item.status === "known_in_live" ? "In Live" : item.status === "known_in_dictionary_only" ? "In Dictionary" : "New / Undiscovered"; tr.append(a,b); body.append(tr); });
         table.append(body); dataBox.append(textNode(document, "p", "Observed raw unscaled bytes — no inferred sensor names"), table);
       }
-      dataBox.hidden = !dmr.values.length && !pidMap.pids.length;
+      if (pidScan.pids.length) {
+        dataBox.append(textNode(document, "h4", `PID Scan (${pidScan.profile || variant})`));
+        dataBox.append(textNode(document, "p", `${pidScan.nonZeroPids.length} non-zero · ${pidScan.newNonZeroPids.length} new/undiscovered non-zero`, "help"));
+        const filterLabel = document.createElement("label");
+        filterLabel.className = "check";
+        const nonZeroOnly = document.createElement("input");
+        nonZeroOnly.type = "checkbox";
+        nonZeroOnly.id = "inspector-pidscan-nonzero";
+        filterLabel.append(nonZeroOnly, document.createTextNode(" Non-zero / New only"));
+        dataBox.append(filterLabel);
+        const table = document.createElement("table"); table.className = "dcl-matrix-table";
+        table.innerHTML = "<thead><tr><th>PID</th><th>Name</th><th>Raw min–max</th><th>Samples</th><th>Status</th></tr></thead>";
+        const body = document.createElement("tbody");
+        const rows = pidScan.pids.map(item => {
+          const tr = document.createElement("tr");
+          tr.dataset.nonZero = String(Boolean(item.nonZero));
+          tr.dataset.undiscovered = String(item.status === "undiscovered_on_sme105");
+          const label = item.status === "known_in_live" ? "In Live" : item.status === "known_in_dictionary_only" ? "In Dictionary" : item.nonZero ? "NEW / UNDISCOVERED" : "Undiscovered (0)";
+          [ `0x${item.hex}`, item.knownName || "—", `${item.minRaw}–${item.maxRaw}`, item.samples, label ].forEach(cell => {
+            const td = document.createElement("td"); td.textContent = String(cell); tr.append(td);
+          });
+          body.append(tr);
+          return tr;
+        });
+        table.append(body); dataBox.append(table);
+        nonZeroOnly.addEventListener("change", () => rows.forEach(row => {
+          row.hidden = nonZeroOnly.checked && row.dataset.nonZero !== "true";
+        }));
+      }
+      dataBox.hidden = !dmr.values.length && !adPairs.pairs.length && !pidMap.pids.length && !pidScan.pids.length;
     }
     setText("inspector-stats", `${parsed.stats.frameCount} frame(s) · ${parsed.stats.wordCount} word(s) · ${parsed.stats.rxByteCount} raw byte(s) · ${parsed.stats.parityFailureCount} parity failure(s) · showing ${filtered.length} for ${filter}`);
 

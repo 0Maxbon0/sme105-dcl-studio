@@ -30,9 +30,11 @@ test("MEM candidate catalogue and confirmation text reflect the bridge profile",
     "ECU_STATUS", "STORED_0E", "STORED_A4", "CLEAR_DTC", "KOEO_253E", "KOER_253E", "KOEO_ALT", "PIDMAP_TX",
     "PIDMAP", "PIDMAP_ALT", "PID_VALUES", "CLEAR_A1", "CLEAR_F4", "DMRMAP_TX", "DMRMAP", "DMR_VALUES",
     "PID_DMR_BOTH", "CHANGE_BAUD", "STOP_PID_FLOW", "MEMORY_READ", "MEM_OFF0", "MEM_SINGLE", "MEM_PARITY",
-    "GO_OFFLINE", "OUTPUT_SWITCH_TEST", "CYLINDER_BALANCE_TEST", "PIDMAP_23", "DMR_REG", "DMR_RAM0", "DMR_RAM1", "LHBH1_46", "LHBH1_43", "LHBH1_45",
+    "GO_OFFLINE", "OUTPUT_SWITCH_TEST", "CYLINDER_BALANCE_TEST", "PIDMAP_23", "DMR_REG", "DMR_RAM0", "DMR_RAM1",
+    "DMR_RAM2", "DMR_RAM3", "PID_SCAN_1", "PID_SCAN_2", "PID_SCAN_3", "PID_SCAN_4", "PID_SCAN_5",
+    "LHBH1_46", "LHBH1_43", "LHBH1_45",
   ];
-  assert.equal(catalogue.length, 33);
+  assert.equal(catalogue.length, 40);
   assert.deepEqual(catalogue.map(candidate => candidate.id).sort(), expectedIds.sort());
   const clearDtc = catalogue.find(candidate => candidate.id === "CLEAR_DTC");
   assert.equal(clearDtc.evidenceNumericLevel, EVIDENCE_LEVELS.LEVEL_1_NOT_TESTED);

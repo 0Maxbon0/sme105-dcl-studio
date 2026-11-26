@@ -483,3 +483,62 @@ test("recording review renders changed DMR bytes and PID map discovery with raw 
     ui.dispose();
   } finally { dom.restore(); }
 });
+
+function fullBlockTranscript(mode, sampleFn) {
+  const lines = [];
+  let time = 1000;
+  for (let frameId = 0; frameId < 16; frameId += 1) {
+    lines.push(rx(time, 0), rx(time + 1040, 0), rx(time + 2500, frameId), rx(time + 3540, dclVParityByte(frameId, frameId)));
+    const iw1 = frameId === 4 ? mode : 0;
+    lines.push(rx(time + 5000, iw1), rx(time + 6040, dclVParityByte(iw1, frameId)));
+    for (let col = 0; col < 4; col += 1) {
+      const val = sampleFn(frameId, col);
+      const tCol = time + 7500 + col * 2500;
+      lines.push(rx(tCol, val), rx(tCol + 1040, dclVParityByte(val, frameId)));
+    }
+    time += 22500;
+  }
+  return lines.join("\n");
+}
+
+test("recording review renders DMR_RAM1 10-bit A/D pair preview and PID_SCAN_1 non-zero filter", async () => {
+  const dom = setupDom();
+  try {
+    const store = mockStore();
+    store.recordings.splice(0, store.recordings.length,
+      { id: "ram1-review", variant: "DMR_RAM1", started: 5000, notes: {} },
+      { id: "pidscan-review", variant: "PID_SCAN_1", started: 6000, notes: {} },
+    );
+    store.raw.set("ram1-review", fullBlockTranscript(0x22, (f, col) => (f === 3 && col === 0 ? 0xC0 : f === 3 && col === 1 ? 0x55 : 0)));
+    store.raw.set("pidscan-review", fullBlockTranscript(0x21, (f, col) => (f === 3 && col === 2 ? 0x42 : 0)));
+
+    const ui = initWithStore(dom.document, store);
+    await ui.ready;
+    const select = dom.document.getElementById("analysis-recording-select");
+    select.value = "ram1-review";
+    select.dispatchEvent(new dom.dom.window.Event("change"));
+    await ui.settled();
+    dom.document.getElementById("btn-inspect-frames").click();
+    await ui.settled();
+    const ram1Box = dom.document.getElementById("inspector-dmr-data");
+    assert.match(ram1Box.textContent, /10-bit 8061 A\/D Pair Preview/);
+    assert.match(ram1Box.textContent, /Candidate 10-bit 8061 A\/D interpretation/);
+
+    select.value = "pidscan-review";
+    select.dispatchEvent(new dom.dom.window.Event("change"));
+    await ui.settled();
+    dom.document.getElementById("btn-inspect-frames").click();
+    await ui.settled();
+    const scanBox = dom.document.getElementById("inspector-dmr-data");
+    assert.match(scanBox.textContent, /PID Scan \(PID_SCAN_1\)/);
+    const nzFilter = scanBox.querySelector("#inspector-pidscan-nonzero");
+    assert.ok(nzFilter);
+    const allRows = [...scanBox.querySelectorAll("tbody tr")];
+    assert.equal(allRows.length, 60);
+    nzFilter.checked = true;
+    nzFilter.dispatchEvent(new dom.dom.window.Event("change"));
+    assert.equal(allRows.some(row => !row.hidden && row.dataset.nonZero !== "true"), false);
+    assert.equal(allRows.some(row => !row.hidden && row.dataset.nonZero === "true"), true);
+    ui.dispose();
+  } finally { dom.restore(); }
+});

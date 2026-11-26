@@ -107,6 +107,8 @@ export function sessionVerdict(session, flags = {}) {
   }
   const fields = session?.end?.fields || {};
   const uint = value => typeof value === "string" && /^\d{1,10}$/.test(value) && Number(value) <= 0xffffffff;
+  const hex32 = value => typeof value === "string" && /^[0-9A-F]{8}$/.test(value);
+  const validBootId = value => uint(value) || hex32(value);
   const uniqueFields = raw => {
     const keys = [...String(raw || "").matchAll(/(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=/g)].map(match => match[1]);
     return new Set(keys).size === keys.length;
@@ -117,15 +119,19 @@ export function sessionVerdict(session, flags = {}) {
     markers.some(key => key in fields || session.pads.some(p => key in p.fields)));
   const mode = {
     "0E": "260E", A4: "26A4", KOEO: "253E", KOER: "253E", CLR: "0291",
-    MEM: "42F3", OFF: "80CE", LIVE: "4196", LIVE2: "4196", LIVE3: "4196", ALL: "4196",
-    ECU_STATUS: "0381", PIDMAP: "005E", PIDMAP_ALT: "004E", DMRMAP: "242E", DMR: "22C6", BOTH: "271E",
+    MEM: "42F3", MEM_OFF0: "42F3", MEM_SINGLE: "42F3", MEM_PARITY: "42F3",
+    OFF: "80CE", LIVE: "4196", LIVE2: "4196", LIVE3: "4196", ALL: "4196",
+    PID_SCAN_1: "4196", PID_SCAN_2: "4196", PID_SCAN_3: "4196", PID_SCAN_4: "4196", PID_SCAN_5: "4196",
+    ECU_STATUS: "0381", PIDMAP: "005E", PIDMAP_ALT: "004E", PIDMAP_23: "235E",
+    DMRMAP: "242E", DMR: "22C6", BOTH: "271E",
+    DMR_REG: "42A6", DMR_RAM0: "42A6", DMR_RAM1: "42A6", DMR_RAM2: "42A6", DMR_RAM3: "42A6",
     KOEO_ALT: "2594", CLEAR_A1: "01A1", CLEAR_F4: "01F4", DMRMAP_TX: "42A6",
-    CHANGE_BAUD: "8174", STOP_PID_FLOW: "411E",
+    CHANGE_BAUD: "8174", STOP_PID_FLOW: "411E", PIDMAP_TX: "4196", PID_VALUES: "21F6",
   }[flags.variant];
   const expectedWords = mode ? ["01B0", "FF5F", mode, flags.variant === "OFF" ? "7F20" : "00A0"] : null;
   const counters = uint(fields.witness_started) && uint(fields.witness_verified) &&
     Number(fields.witness_started) >= 4 && fields.witness_started === fields.witness_verified;
-  const provenance = versioned && uniqueFields(session.startRaw) && uniqueFields(session.end?.raw) && uint(session.epoch) && uint(session.bootId) &&
+  const provenance = versioned && uniqueFields(session.startRaw) && uniqueFields(session.end?.raw) && uint(session.epoch) && validBootId(session.bootId) &&
     fields.evidence === "2" && ["reason", "ro_bytes", "ro_lost", "uart_errors", "pad_verified", "words_started"].every(key => uint(fields[key])) &&
     Number(fields.words_started) <= 4 && fields.pad_verified === fields.words_started && fields.epoch === session.epoch && fields.boot_id === session.bootId && counters &&
     session.pads.length === 4 && [0, 1, 2, 3].every(slot => {

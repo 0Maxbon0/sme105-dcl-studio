@@ -93,8 +93,13 @@ function catalogueCandidateForVariant(variant) {
 }
 
 const TRANSPORT_COUNTERS = ["out_overflow", "transport_lost", "usb_skipped"];
+const REMOTE_TRANSPORT_COUNTERS = ["out_overflow", "transport_lost"];
 export const REBOOT_DISCONNECT_MESSAGE = "Bridge restarting — reconnect once it is back.";
 const BLE_IDENTIFY_RETRY_MS = 1500;
+
+function requiredTransportCounters(transport = "") {
+  return transport === "ble" || transport === "wifi" ? REMOTE_TRANSPORT_COUNTERS : TRANSPORT_COUNTERS;
+}
 
 /** A BLE reboot intentionally drops the GATT link, including during the REBOOT write. */
 export function transportDisconnectOutcome(state, message = "") {
@@ -115,8 +120,8 @@ function counterZero(parsed, key) {
     (parsed.fields[key] == null && !(Number(parsed.fields.fw) >= 24 || parsed.fields.pad_evidence === "2"));
 }
 
-function countersZero(parsed) {
-  return TRANSPORT_COUNTERS.every(key => counterZero(parsed, key));
+function countersZero(parsed, transport = "") {
+  return requiredTransportCounters(transport).every(key => counterZero(parsed, key));
 }
 
 function faultAcceptable(parsed) {
@@ -127,8 +132,8 @@ function counterDiagnostic(parsed) {
   return TRANSPORT_COUNTERS.map(key => `${key}=${parsed.fields[key] ?? "missing"}`).join(" ");
 }
 
-function verifiedBridgeStatus(parsed) {
-  return statusIdentityIntact(parsed) && countersZero(parsed) && faultAcceptable(parsed);
+function verifiedBridgeStatus(parsed, transport = "") {
+  return statusIdentityIntact(parsed) && countersZero(parsed, transport) && faultAcceptable(parsed);
 }
 
 /** Restart is allowed with nonzero lifetime counters. Those counters stay diagnostic. */
@@ -137,8 +142,8 @@ function rebootIdleAllows(parsed) {
     parsed.fields.stage === "0" && parsed.fields.DE === "LOW" && parsed.fields.armed === "NONE";
 }
 
-function statusCanRearm(parsed) {
-  return verifiedBridgeStatus(parsed) && parsed.safe && parsed.fields.stage === "0" &&
+function statusCanRearm(parsed, transport = "") {
+  return verifiedBridgeStatus(parsed, transport) && parsed.safe && parsed.fields.stage === "0" &&
     parsed.fields.read_used === "0" && parsed.fields.fault === "0";
 }
 
@@ -477,7 +482,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       }
       return false;
     }
-    const counters = ["out_overflow", "transport_lost", "usb_skipped"];
+    const counters = requiredTransportCounters(state.transport);
     const keys = [...parsed.raw.matchAll(/(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=/g)].map(match => match[1]);
     const silenceLatched = parsed.fields.fault === "19";
     const clean = parsed.safe && now() - (parsed.receivedAt ?? now()) <= TIMEOUTS.status && parsed.identity === "SME105_USB_BRIDGE_V1" && new Set(keys).size === keys.length &&
@@ -508,7 +513,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     state.bench.pass = parsed.fields.tx2_bench_pass === "1";
     if (state.phase === "discovery_status") {
       const ok = state.link === "ready" &&
-        (state.transport !== "ble" || bleAuthConfirmed(state, parsed.fields)) && statusCanRearm(parsed);
+        (state.transport !== "ble" || bleAuthConfirmed(state, parsed.fields)) && statusCanRearm(parsed, state.transport);
       const result = {
         ok,
         status: state.status,
@@ -578,7 +583,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     if (state.phase === "pre_status") {
       const vehicleRead = !state.op?.manualBench || !!state.op?.variant;
       const idleOk = parsed.safe && statusIdentityIntact(parsed) && faultAcceptable(parsed);
-      const countersOk = countersZero(parsed);
+      const countersOk = countersZero(parsed, state.transport);
       if (vehicleRead && idleOk && !countersOk) {
         const canRestart = rebootIdleAllows(parsed);
         const reason = canRestart
@@ -612,7 +617,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     if (state.phase === "post_status") {
       const benchOnly = state.op?.manualBench && !state.op.variant;
       const healthy = parsed.safe && statusIdentityIntact(parsed) && faultAcceptable(parsed) &&
-        (benchOnly || countersZero(parsed));
+        (benchOnly || countersZero(parsed, state.transport));
       if (!healthy || parsed.fields.tx2_bench_pass !== "1") {
         finalize({ status: "INCOMPLETE", reason: "bench did not leave the bridge safe" });
         return;
@@ -648,9 +653,11 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
           const requestedMode = ({
             "0E": 0x26, A4: 0x26, KOEO: 0x25, KOER: 0x25, KOEO_ALT: 0x25,
             LIVE: 0x21, LIVE2: 0x21, LIVE3: 0x21, ALL: 0x21, PID_VALUES: 0x21,
+            PID_SCAN_1: 0x21, PID_SCAN_2: 0x21, PID_SCAN_3: 0x21, PID_SCAN_4: 0x21, PID_SCAN_5: 0x21,
             PIDMAP_TX: 0x41, PIDMAP_23: 0x23, ECU_STATUS: 0x03, DMRMAP: 0x24,
             DMR: 0x22, BOTH: 0x27, MEM: 0x22, MEM_OFF0: 0x22, MEM_PARITY: 0x22,
             MEM_SINGLE: 0x42, DMRMAP_TX: 0x42, DMR_REG: 0x22, DMR_RAM0: 0x22, DMR_RAM1: 0x22,
+            DMR_RAM2: 0x22, DMR_RAM3: 0x22,
           })[state.op?.variant];
           const bit14Transition = previous.selfTestComplete === false && decoded.selfTestComplete === true;
           state.ecuStatus = { ...decoded, validStatusBlocks: (previous.validStatusBlocks || 0) + (decoded.parityValidStatusWords > 0 ? 1 : 0), modeAccepted: previous.modeAccepted || (requestedMode != null && decoded.currentMode === requestedMode), bit14TransitionCount: (previous.bit14TransitionCount || 0) + (bit14Transition ? 1 : 0) };
@@ -1769,7 +1776,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
         if (pass.stopRequested) return finishPass("stopped", "Discovery stopped by operator.");
         if (state.link !== "ready") return finishPass("stopped", "Bridge disconnected; discovery stopped.");
         if (session.recordingError) return finishPass("failed", `Recording archive failed: ${session.recordingError}`);
-        if (!state.status || !statusCanRearm(state.status)) {
+        if (!state.status || !statusCanRearm(state.status, state.transport)) {
           return finishPass("stopped", "Bridge returned an unsafe or non-rearmable status; discovery stopped.");
         }
         const faulted = !!result.bridgeFaults.length || (end && ![15, 16].includes(end.reason));
