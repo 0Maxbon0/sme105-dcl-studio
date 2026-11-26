@@ -654,6 +654,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
             "0E": 0x26, A4: 0x26, KOEO: 0x25, KOER: 0x25, KOEO_ALT: 0x25,
             LIVE: 0x21, LIVE2: 0x21, LIVE3: 0x21, ALL: 0x21, PID_VALUES: 0x21,
             PID_SCAN_1: 0x21, PID_SCAN_2: 0x21, PID_SCAN_3: 0x21, PID_SCAN_4: 0x21, PID_SCAN_5: 0x21,
+            PID_SCAN_NEW: 0x21,
             PIDMAP_TX: 0x41, PIDMAP_23: 0x23, ECU_STATUS: 0x03, DMRMAP: 0x24,
             DMR: 0x22, BOTH: 0x27, MEM: 0x22, MEM_OFF0: 0x22, MEM_PARITY: 0x22,
             MEM_SINGLE: 0x42, DMRMAP_TX: 0x42, DMR_REG: 0x22, DMR_RAM0: 0x22, DMR_RAM1: 0x22,

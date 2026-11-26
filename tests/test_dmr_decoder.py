@@ -82,13 +82,18 @@ class DmrDecoderTests(unittest.TestCase):
             {"address": 0x0107, "lastByte": 0x6D, "changed": True},
             {"address": 0x0108, "lastByte": 0xC0, "changed": False},
             {"address": 0x0109, "lastByte": 0x21, "changed": False},
+            {"address": 0x0118, "lastByte": 0xC0, "changed": True},
+            {"address": 0x0119, "lastByte": 0x2C, "changed": True},
         ])
         self.assertIn("Candidate 10-bit 8061 A/D interpretation — unverified", ad["evidenceStatus"])
-        self.assertEqual(len(ad["pairs"]), 2)
+        self.assertEqual(len(ad["pairs"]), 3)
         self.assertEqual(ad["pairs"][0]["count10"], 438)
         self.assertAlmostEqual(ad["pairs"][0]["volts"], 438 * 5.0 / 1024.0)
         self.assertTrue(ad["pairs"][0]["changed"])
+        self.assertEqual(ad["pairs"][0]["correlationLabel"], "Unverified candidate")
         self.assertEqual(ad["pairs"][1]["count10"], 135)
+        self.assertIn("IOCC (PID 0x2E)", ad["pairs"][1]["correlationLabel"])
+        self.assertIn("ITP (PID 0x09)", ad["pairs"][2]["correlationLabel"])
 
     def test_decode_pid_scan_blocks_highlights_new_nonzero_pids(self):
         load = _timed_block(0x41, lambda _fid: [])
@@ -109,6 +114,14 @@ class DmrDecoderTests(unittest.TestCase):
         self.assertEqual(res5["pids"][0]["pid"], 0xF1)
         self.assertEqual(res5["pids"][-1]["pid"], 0xFF)
         self.assertTrue(res5["pids"][-1]["nonZero"])
+
+        bnew = _timed_block(0x21, lambda fid: [_vword(0x77 if (fid == 13 and c == 3) else 0x11 if (fid == 1 and c == 0) else 0, 0) for c in range(4)] if 1 <= fid <= 13 else [])
+        resnew = decode_pid_scan_blocks({"blocks": [load, bnew]}, "PID_SCAN_NEW")
+        self.assertEqual(len(resnew["pids"]), 52)
+        self.assertEqual(resnew["pids"][0]["pid"], 0x1C)
+        self.assertEqual(resnew["pids"][0]["firstRaw"], 0x11)
+        self.assertEqual(resnew["pids"][-1]["pid"], 0xF8)
+        self.assertEqual(resnew["pids"][-1]["firstRaw"], 0x77)
 
 
 if __name__ == "__main__":

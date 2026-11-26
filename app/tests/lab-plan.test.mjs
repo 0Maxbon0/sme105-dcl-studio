@@ -43,19 +43,26 @@ test("ECU_MODE_EXIT_GUIDE, KEY_CYCLE_RULES, VEHICLE_STATES, and PROVEN_TAB_LINKS
   assert.match(PROVEN_TAB_LINKS[1].items.join(" "), /KOEO_ALT \(2594/);
 });
 
-test("LAB_STAGES and labQueueSteps define exact 1..16 sequential ordering with zero duplicates or excluded commands", () => {
+test("LAB_STAGES and labQueueSteps define exact 1..17 sequential ordering with zero duplicates or excluded commands", () => {
   assert.equal(LAB_STAGES.length, 4);
-  assert.deepEqual(LAB_STAGES.map(stage => stage.id), ["pid_discovery", "dmr_discovery", "controlled", "sticky"]);
+  assert.deepEqual(LAB_STAGES.map(stage => stage.id), ["engine_live_filter", "controlled", "sticky", "completed_discovery"]);
 
   const steps = labQueueSteps();
-  assert.equal(steps.length, 16);
+  assert.equal(steps.length, 17);
   assert.deepEqual(
     steps.map(step => step.order),
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
   );
   assert.deepEqual(
     steps.map(step => step.id),
     [
+      "PID_SCAN_NEW",
+      "ECU_STATUS",
+      "STOP_PID_FLOW",
+      "CLEAR_A1",
+      "CLEAR_F4",
+      "CHANGE_BAUD",
+      "GO_OFFLINE",
       "PID_SCAN_1",
       "PID_SCAN_2",
       "PID_SCAN_3",
@@ -66,12 +73,6 @@ test("LAB_STAGES and labQueueSteps define exact 1..16 sequential ordering with z
       "DMR_RAM2",
       "DMR_RAM3",
       "BOTH",
-      "ECU_STATUS",
-      "STOP_PID_FLOW",
-      "CLEAR_A1",
-      "CLEAR_F4",
-      "CHANGE_BAUD",
-      "GO_OFFLINE",
     ],
   );
 
@@ -118,10 +119,10 @@ test("every catalogueKey exists in EXPERIMENT_CATALOGUE, matches VARIANTS, and a
   }
 });
 
-test("Stage 4 contains OFF and CHANGE_BAUD with keyCycle === required_after", () => {
+test("Sticky stage contains OFF and CHANGE_BAUD with keyCycle === required_after", () => {
   const stickyStage = LAB_STAGES.find(stage => stage.id === "sticky");
   assert.ok(stickyStage);
-  assert.equal(stickyStage.order, 4);
+  assert.equal(stickyStage.order, 3);
   assert.deepEqual(
     stickyStage.steps.map(step => step.variantKey),
     ["CHANGE_BAUD", "OFF"],
@@ -133,6 +134,16 @@ test("Stage 4 contains OFF and CHANGE_BAUD with keyCycle === required_after", ()
 
 test("labStepState gates firmware versions, connection, busy, recovering, reviewActive, and recordedVariants", () => {
   const steps = Object.fromEntries(labQueueSteps().map(step => [step.id, step]));
+
+  // Firmware gating: PID_SCAN_NEW requires fw >= 34.
+  const low34 = labStepState(steps.PID_SCAN_NEW, { connected: true, fw: 33 });
+  assert.equal(low34.supported, false);
+  assert.equal(low34.canRun, false);
+  assert.match(low34.reason, /v34\+/);
+  const ok34 = labStepState(steps.PID_SCAN_NEW, { connected: true, fw: 34 });
+  assert.equal(ok34.supported, true);
+  assert.equal(ok34.canRun, true);
+  assert.equal(ok34.vehicleStateMeta.id, "koer_stationary");
 
   // Firmware gating: PIDMAP_23 and DMR_RAM1 require fw >= 32.
   for (const id of ["PIDMAP_23", "DMR_RAM1"]) {

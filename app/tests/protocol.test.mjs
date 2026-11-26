@@ -128,15 +128,15 @@ test("evidence classification defines all five canonical levels and catalogue me
   assert.equal(evidenceLevelName(6), EVIDENCE_LEVEL_NAMES[1]);
 
   const catalogue = Object.values(EXPERIMENT_CATALOGUE);
-  assert.equal(catalogue.length, 40);
-  assert.equal(new Set(catalogue.map(item => item.id)).size, 40);
+  assert.equal(catalogue.length, 41);
+  assert.equal(new Set(catalogue.map(item => item.id)).size, 41);
   const expectedLevels = {
     ECU_STATUS: 2, STORED_0E: 4, STORED_A4: 4, CLEAR_DTC: 1, KOEO_253E: 4, KOER_253E: 4,
     KOEO_ALT: 1, PIDMAP_TX: 1, PIDMAP: 2, PIDMAP_ALT: 3, PID_VALUES: 1, CLEAR_A1: 1,
     CLEAR_F4: 1, DMRMAP_TX: 1, DMRMAP: 3, DMR_VALUES: 3, PID_DMR_BOTH: 3, CHANGE_BAUD: 1,
     STOP_PID_FLOW: 1, MEMORY_READ: 3, MEM_OFF0: 2, MEM_SINGLE: 3, MEM_PARITY: 4, GO_OFFLINE: 1,
     OUTPUT_SWITCH_TEST: 1, CYLINDER_BALANCE_TEST: 1, PIDMAP_23: 2, DMR_REG: 2, DMR_RAM0: 2, DMR_RAM1: 2,
-    DMR_RAM2: 1, DMR_RAM3: 1, PID_SCAN_1: 1, PID_SCAN_2: 1, PID_SCAN_3: 1, PID_SCAN_4: 1, PID_SCAN_5: 1,
+    DMR_RAM2: 1, DMR_RAM3: 1, PID_SCAN_1: 1, PID_SCAN_2: 1, PID_SCAN_3: 1, PID_SCAN_4: 1, PID_SCAN_5: 1, PID_SCAN_NEW: 1,
     LHBH1_46: 1, LHBH1_43: 1, LHBH1_45: 1,
   };
   assert.deepEqual(Object.fromEntries(catalogue.map(item => [item.id, item.evidenceNumericLevel])), expectedLevels);
@@ -184,8 +184,8 @@ test("DCL catalogue variants expose fixed command words and their sendability", 
 });
 
 test("protocol framing reference separates envelope control words from executable catalogue", () => {
-  assert.equal(Object.keys(EXPERIMENT_CATALOGUE).length, 40);
-  assert.equal(Object.values(EXPERIMENT_CATALOGUE).filter(entry => entry.sendable).length, 37);
+  assert.equal(Object.keys(EXPERIMENT_CATALOGUE).length, 41);
+  assert.equal(Object.values(EXPERIMENT_CATALOGUE).filter(entry => entry.sendable).length, 38);
   assert.equal(Object.values(EXPERIMENT_CATALOGUE).filter(entry => !entry.sendable).length, 3);
   assert.equal(PROTOCOL_FRAMING_REFERENCE.length, 3);
   assert.deepEqual(PROTOCOL_FRAMING_REFERENCE.map(entry => entry.word), ["01B0", "FF5F", "00A0"]);

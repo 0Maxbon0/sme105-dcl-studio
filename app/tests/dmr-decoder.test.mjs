@@ -77,21 +77,26 @@ test("DMR decoder recovers all 60 addresses including frames 12..15 with silent 
   }
 });
 
-test("decodeAdPairs computes 10-bit 8061 A/D preview counts and volts in 0x0100..0x013F", () => {
+test("decodeAdPairs computes 10-bit 8061 A/D preview counts, volts, and verified SME-105 labels in 0x0100..0x013F", () => {
   const ad = decodeAdPairs([
     { address: 0x0106, lastByte: 0x80, changed: false },
     { address: 0x0107, lastByte: 0x6D, changed: true },
     { address: 0x0108, lastByte: 0xC0, changed: false },
     { address: 0x0109, lastByte: 0x21, changed: false },
+    { address: 0x0118, lastByte: 0xC0, changed: true },
+    { address: 0x0119, lastByte: 0x2C, changed: true },
     { address: 0x0140, lastByte: 0xFF, changed: false },
     { address: 0x0141, lastByte: 0xFF, changed: false },
   ]);
   assert.match(ad.evidenceStatus, /Candidate 10-bit 8061 A\/D interpretation — unverified/);
-  assert.equal(ad.pairs.length, 2);
+  assert.equal(ad.pairs.length, 3);
   assert.equal(ad.pairs[0].count10, 438);
   assert.ok(Math.abs(ad.pairs[0].volts - (438 * 5.0 / 1024)) < 1e-9);
   assert.equal(ad.pairs[0].changed, true);
+  assert.equal(ad.pairs[0].correlationLabel, "Unverified candidate");
   assert.equal(ad.pairs[1].count10, 135);
+  assert.match(ad.pairs[1].correlationLabel, /IOCC \(PID 0x2E\)/);
+  assert.match(ad.pairs[2].correlationLabel, /ITP \(PID 0x09\)/);
 });
 
 test("decodePidScanBlocks decodes mode-21H 12-bit slots across PID_SCAN_1..5 and highlights new PIDs", () => {
@@ -137,4 +142,15 @@ test("decodePidScanBlocks decodes mode-21H 12-bit slots across PID_SCAN_1..5 and
   assert.equal(scan5.pids[0].pid, 0xF1);
   assert.equal(scan5.pids.at(-1).pid, 0xFF);
   assert.equal(scan5.pids.at(-1).nonZero, true);
+
+  const scanNewBlock = makeTimedBlock({
+    mode: 0x21,
+    fidWords: (fid) => fid >= 1 && fid <= 13 ? [0, 1, 2, 3].map((col) => vword((fid === 13 && col === 3) ? 0x77 : (fid === 1 && col === 0) ? 0x11 : 0x00, 0)) : [],
+  });
+  const scanNew = decodePidScanBlocks({ blocks: [loadBlock, scanNewBlock] }, "PID_SCAN_NEW");
+  assert.equal(scanNew.pids.length, 52);
+  assert.equal(scanNew.pids[0].pid, 0x1C);
+  assert.equal(scanNew.pids[0].firstRaw, 0x11);
+  assert.equal(scanNew.pids.at(-1).pid, 0xF8);
+  assert.equal(scanNew.pids.at(-1).firstRaw, 0x77);
 });

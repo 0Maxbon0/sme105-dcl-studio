@@ -16,8 +16,8 @@ function makeBaseState(overrides = {}) {
     identity: { auth: "OK", helloOk: true, pinsOk: true },
     bench: { pass: true },
     status: {
-      raw: "STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 fw=33 profile=BLE ble_auth=1",
-      fields: { fw: "33", profile: "BLE", ble_auth: "1", stage: "0", DE: "LOW", tx2_bench_pass: "1", observe_used: "0" },
+      raw: "STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 fw=34 profile=BLE ble_auth=1",
+      fields: { fw: "34", profile: "BLE", ble_auth: "1", stage: "0", DE: "LOW", tx2_bench_pass: "1", observe_used: "0" },
     },
     ecuStatus: {},
     log: [],
@@ -26,7 +26,7 @@ function makeBaseState(overrides = {}) {
   };
 }
 
-test("Engineering Lab renders mode guide, 4 stages / 16 ordered steps, and collapsed archive drawer", () => {
+test("Engineering Lab renders mode guide, 4 stages / 17 ordered steps, and collapsed archive drawer", () => {
   const dom = new JSDOM(html, { url: "https://lab-redesign.test/" });
   const oldWindow = globalThis.window;
   const oldDocument = globalThis.document;
@@ -47,10 +47,10 @@ test("Engineering Lab renders mode guide, 4 stages / 16 ordered steps, and colla
     assert.equal(stages.length, 4);
 
     const cards = [...document.querySelectorAll("#lab-queue-stages .lab-step-card")];
-    assert.equal(cards.length, 16);
+    assert.equal(cards.length, 17);
     assert.deepEqual(
       cards.map(card => card.querySelector(".lab-step-num")?.textContent?.trim()),
-      ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16"],
+      ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16", "17"],
     );
 
     // Every card has vehicle-state chip, key-cycle chip, and Run button.
@@ -60,7 +60,7 @@ test("Engineering Lab renders mode guide, 4 stages / 16 ordered steps, and colla
       assert.ok(keyChip?.textContent?.trim());
       const btn = card.querySelector("button[data-lab-step-id]");
       assert.ok(btn);
-      assert.equal(btn.disabled, false, `Expected ${card.dataset.stepId} Run button enabled on fw=33`);
+      assert.equal(btn.disabled, false, `Expected ${card.dataset.stepId} Run button enabled on fw=34`);
     }
 
     // Stage 4 required_after chips on CHANGE_BAUD and GO_OFFLINE.
@@ -152,7 +152,18 @@ test("Lab step buttons gate by connection, firmware version, and Recorded chip s
       assert.match(btn.title, /Connect bridge/i);
     }
 
-    // Connected with fw=32: PIDMAP_23 & DMR_RAM1 enabled, v33 probes disabled, Recorded chip on PIDMAP_23 & OFF.
+    // Connected with fw=33: PID_SCAN_1..5 enabled, PID_SCAN_NEW (v34) disabled, Recorded chip on PIDMAP_23 & OFF.
+    renderLabQueue(makeBaseState({
+      status: { fields: { fw: "33", profile: "BLE", ble_auth: "1", stage: "0", DE: "LOW" } },
+      recordedVariants: new Set(["PIDMAP_23", "OFF"]),
+    }));
+    assert.equal(document.querySelector('button[data-lab-step-id="PID_SCAN_1"]').disabled, false);
+    assert.equal(document.querySelector('button[data-lab-step-id="DMR_RAM2"]').disabled, false);
+    const newScanBtn = document.querySelector('button[data-lab-step-id="PID_SCAN_NEW"]');
+    assert.equal(newScanBtn.disabled, true);
+    assert.match(newScanBtn.title, /v34/);
+
+    // Connected with fw=32: v33 probes also disabled.
     renderLabQueue(makeBaseState({
       status: { fields: { fw: "32", profile: "BLE", ble_auth: "1", stage: "0", DE: "LOW" } },
       recordedVariants: new Set(["PIDMAP_23", "OFF"]),
@@ -168,7 +179,7 @@ test("Lab step buttons gate by connection, firmware version, and Recorded chip s
     assert.equal(document.querySelector('.lab-step-card[data-step-id="GO_OFFLINE"] .chip-recorded').hidden, false);
     assert.equal(document.querySelector('.lab-step-card[data-step-id="DMR_RAM2"] .chip-recorded').hidden, true);
 
-    // Connected with fw=33: all 16 enabled.
+    // Connected with fw=34: all 17 enabled.
     renderLabQueue(makeBaseState());
     for (const btn of document.querySelectorAll("#lab-queue-stages button[data-lab-step-id]")) {
       assert.equal(btn.disabled, false);

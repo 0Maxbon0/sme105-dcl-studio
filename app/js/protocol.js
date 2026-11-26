@@ -1,6 +1,6 @@
 /** ASCII line protocol for the SME105 bridge. No DOM, no Bluetooth. */
 
-export const VERSION = "2.3.2";
+export const VERSION = "2.3.3";
 export const APP_VERSION = VERSION;
 
 export const NUS_SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
@@ -483,6 +483,15 @@ const EXPERIMENT_CATALOGUE_SOURCE = {
     requiredEcuState: "ANY_POWERED", repeats: true, requiresMapOrQualifier: true,
     armCommand: "ARM_PID_SCAN_5", readCommand: "READ_PID_SCAN_5", variantKey: "PID_SCAN_5", sendable: true, blockedReason: null,
   }),
+  PID_SCAN_NEW: Object.freeze({
+    id: "PID_SCAN_NEW", letter: null, name: "New 52-PID live idle verification", commandWord: "4196 / 21F6",
+    envelope: ["01B0", "FF5F", "4196", "00A0"],
+    description: "Read-only 52-PID scan polling all 52 newly discovered non-zero SME-105 PIDs (0x1C..0xF8) at warm idle; hard 10 s limit.",
+    source: "SME-105 firmware v34 fixed profile", sourceUrl: null, parityStatus: "GENERIC_MATCH",
+    evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "READ_ONLY", risk: "LOW", timeoutMs: TIMEOUTS.MEM,
+    requiredEcuState: "ANY_POWERED", repeats: true, requiresMapOrQualifier: true,
+    armCommand: "ARM_PID_SCAN_NEW", readCommand: "READ_PID_SCAN_NEW", variantKey: "PID_SCAN_NEW", sendable: true, blockedReason: null,
+  }),
   REF_46_SENSOR_SUBSTITUTION: Object.freeze({ id: "LHBH1_46", letter: null, name: "46H A/D Sensor Substitution (reference only)", commandWord: "466E", envelope: null, description: "LHBH1 ch.13 reference. Blocked pending verified DMR/KAM readback; calibration tuning uses the J3 port.", source: "LHBH1 Diagnostic Command Tables, ch.13", sourceUrl: null, parityStatus: "NOT_APPLICABLE", evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "STATE_CHANGING", risk: "CRITICAL", timeoutMs: 0, requiredEcuState: "KEY_ON_ENGINE_OFF", repeats: false, requiresMapOrQualifier: true, armCommand: null, readCommand: null, variantKey: null, sendable: false, blockedReason: "Unverified state-modifying mode; requires verified DMR/KAM readback first. Calibration tuning uses the J3 port." }),
   REF_43_KAM_DOWNLOAD: Object.freeze({ id: "LHBH1_43", letter: null, name: "43H Limited RAM/KAM Download (reference only)", commandWord: "433E", envelope: null, description: "LHBH1 ch.13 reference. Blocked pending verified DMR/KAM readback; calibration tuning uses the J3 port.", source: "LHBH1 Diagnostic Command Tables, ch.13", sourceUrl: null, parityStatus: "NOT_APPLICABLE", evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "STATE_CHANGING", risk: "CRITICAL", timeoutMs: 0, requiredEcuState: "KEY_ON_ENGINE_OFF", repeats: false, requiresMapOrQualifier: true, armCommand: null, readCommand: null, variantKey: null, sendable: false, blockedReason: "Unverified state-modifying mode; requires verified DMR/KAM readback first. Calibration tuning uses the J3 port." }),
   REF_45_BACKGROUND_VECTOR: Object.freeze({ id: "LHBH1_45", letter: null, name: "45H Background Execution Vector (reference only)", commandWord: "45F4", envelope: null, description: "LHBH1 ch.13 reference. Blocked pending verified DMR/KAM readback; calibration tuning uses the J3 port.", source: "LHBH1 Diagnostic Command Tables, ch.13", sourceUrl: null, parityStatus: "NOT_APPLICABLE", evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "STATE_CHANGING", risk: "CRITICAL", timeoutMs: 0, requiredEcuState: "KEY_ON_ENGINE_OFF", repeats: false, requiresMapOrQualifier: true, armCommand: null, readCommand: null, variantKey: null, sendable: false, blockedReason: "Unverified state-modifying mode; requires verified DMR/KAM readback first. Calibration tuning uses the J3 port." }),
@@ -514,6 +523,7 @@ const EXPANDED_FIRMWARE_CANDIDATES = new Set([
 ]);
 
 function minimumFirmwareFor(candidate) {
+  if (candidate.id === "PID_SCAN_NEW") return 34;
   if (["DMR_RAM2", "DMR_RAM3", "PID_SCAN_1", "PID_SCAN_2", "PID_SCAN_3", "PID_SCAN_4", "PID_SCAN_5"].includes(candidate.id)) return 33;
   if (["PIDMAP_23", "DMR_REG", "DMR_RAM0", "DMR_RAM1"].includes(candidate.id)) return 32;
   if (candidate.id === "MEM_OFF0") return 28;
@@ -715,6 +725,7 @@ export const VARIANTS = {
   PID_SCAN_3: { command: "PID_SCAN_3", kind: "probe", label: "PID scan 3 (0x79..0xB4)", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
   PID_SCAN_4: { command: "PID_SCAN_4", kind: "probe", label: "PID scan 4 (0xB5..0xF0)", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
   PID_SCAN_5: { command: "PID_SCAN_5", kind: "probe", label: "PID scan 5 (0xF1..0xFF)", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
+  PID_SCAN_NEW: { command: "PID_SCAN_NEW", kind: "probe", label: "PID scan new (52 new PIDs)", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
   LISTEN_9600: { command: "LISTEN_9600", kind: "passive", label: "Passive 9600 listen", timeoutMs: TIMEOUTS.DCL_PROBE, expectMs: 10000 },
   OBSERVE: { command: "OBSERVE", kind: "passive", label: "2400-baud observe", timeoutMs: TIMEOUTS.DCL_PROBE, expectMs: 10000 },
   OFF: { command: "OFF", kind: "offline", label: "OFF", timeoutMs: TIMEOUTS.OFF, expectMs: 15000 },

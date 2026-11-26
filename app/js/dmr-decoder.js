@@ -12,6 +12,31 @@ const PID_SCAN_BASES = Object.freeze({
   PID_SCAN_4: 0xB5,
   PID_SCAN_5: 0xF1,
 });
+const PID_SCAN_NEW_LIST = Object.freeze([
+  0x1C, 0x29, 0x2C, 0x31,
+  0x41, 0x45, 0x47, 0x48,
+  0x58, 0x5C, 0x60, 0x65,
+  0x67, 0x69, 0x6A, 0x6B,
+  0x6D, 0x6F, 0x70, 0x83,
+  0x87, 0x88, 0x89, 0x8F,
+  0x91, 0x93, 0x96, 0x99,
+  0x9C, 0x9E, 0xA1, 0xA2,
+  0xA4, 0xA7, 0xB3, 0xB7,
+  0xBD, 0xC9, 0xCB, 0xCD,
+  0xCE, 0xD0, 0xD2, 0xD8,
+  0xDB, 0xE0, 0xE3, 0xE7,
+  0xE8, 0xE9, 0xEB, 0xF8,
+]);
+const SME105_AD_LABELS = Object.freeze({
+  0x0108: "Observed 2026-11-26: IOCC (PID 0x2E)",
+  0x010A: "Observed 2026-11-26: IVCAL (PID 0x0B)",
+  0x010C: "Observed 2026-11-26: IECT (PID 0x06)",
+  0x010E: "Observed 2026-11-26: IACT (PID 0x05)",
+  0x0112: "Observed 2026-11-26: INDS (PID 0x2F)",
+  0x0114: "Observed 2026-11-26: IEGO1 (PID 0x08)",
+  0x0116: "Observed 2026-11-26: Matches PID 0x1C",
+  0x0118: "Observed 2026-11-26: ITP (PID 0x09)",
+});
 const LIVE = new Set(ALL_LIVE_PIDS);
 const hex = (v, width = 2) => Number(v).toString(16).toUpperCase().padStart(width, "0");
 const valueOf = (word) => word?.firstByte ?? word?.first ?? word?.rawBytes?.[0] ?? null;
@@ -169,6 +194,7 @@ export function decodeAdPairs(dmrValues) {
     if (!Number.isInteger(lo) || !Number.isInteger(hi)) continue;
     const count10 = ((hi & 0xFF) << 2) | ((lo & 0xFF) >> 6);
     const volts = (count10 * 5.0) / 1024;
+    const correlationLabel = SME105_AD_LABELS[addr] || "Unverified candidate";
     pairs.push({
       address: addr,
       highAddress: addr + 1,
@@ -179,16 +205,19 @@ export function decodeAdPairs(dmrValues) {
       volts,
       lowBitsZero: (lo & 0x3F) === 0,
       changed: Boolean(loEntry?.changed || hiEntry?.changed),
-      evidenceStatus,
+      correlationLabel,
+      evidenceStatus: SME105_AD_LABELS[addr] || evidenceStatus,
     });
   }
   return { pairs, evidenceStatus };
 }
 
-/** Decode mode-21H 12-bit slots for PID_SCAN_1..5 (covering PIDs 0x01..0xFF). */
+/** Decode mode-21H 12-bit slots for PID_SCAN_1..5 and PID_SCAN_NEW (0x01..0xFF). */
 export function decodePidScanBlocks(input, profileName = null) {
   const profile = String(profileName || input?.profile || "").toUpperCase();
+  const isNewScan = profile === "PID_SCAN_NEW";
   const basePid = PID_SCAN_BASES[profile] ?? null;
+  const knownProfile = isNewScan || basePid != null;
   const blocks = blocksOf(input);
   const hasLoadBlock = blocks.some((block) => decodeStatusBlock(block?.frames || []).currentMode === 0x41);
   let mapLoadSeen = !hasLoadBlock;
@@ -200,7 +229,7 @@ export function decodePidScanBlocks(input, profileName = null) {
     const mode = status.currentMode;
     if (mode === 0x41) mapLoadSeen = true;
     const blockResult = { blockIndex, currentMode: mode, samples: 0, badParityCount: 0 };
-    if (basePid == null || mode !== 0x21 || !mapLoadSeen) {
+    if (!knownProfile || mode !== 0x21 || !mapLoadSeen) {
       blockResults.push(blockResult);
       continue;
     }
@@ -209,7 +238,10 @@ export function decodePidScanBlocks(input, profileName = null) {
       if (!Number.isInteger(fid) || fid < 1 || fid > 15) continue;
       for (const { column, word } of dataWords(frame)) {
         if (column < 0 || column >= 4) continue;
-        const pid = basePid + (fid - 1) * 4 + column;
+        const slotIndex = (fid - 1) * 4 + column;
+        const pid = isNewScan
+          ? (slotIndex < PID_SCAN_NEW_LIST.length ? PID_SCAN_NEW_LIST[slotIndex] : 0x100)
+          : (basePid + slotIndex);
         if (pid > 0xFF) continue;
         const first = valueOf(word), second = secondOf(word);
         if (!Number.isInteger(first) || !Number.isInteger(second)) continue;
@@ -252,7 +284,7 @@ export function decodePidScanBlocks(input, profileName = null) {
   }
   const pids = [...stats.values()].sort((a, b) => a.pid - b.pid);
   return {
-    profile: basePid != null ? profile : (profile || null),
+    profile: knownProfile ? profile : (profile || null),
     blocks: blockResults,
     pids,
     nonZeroPids: pids.filter((item) => item.nonZero),

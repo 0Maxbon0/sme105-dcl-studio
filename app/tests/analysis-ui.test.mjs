@@ -523,6 +523,8 @@ test("recording review renders DMR_RAM1 10-bit A/D pair preview and PID_SCAN_1 n
     const ram1Box = dom.document.getElementById("inspector-dmr-data");
     assert.match(ram1Box.textContent, /10-bit 8061 A\/D Pair Preview/);
     assert.match(ram1Box.textContent, /Candidate 10-bit 8061 A\/D interpretation/);
+    assert.match(ram1Box.textContent, /Observed 2026-11-26: IECT \(PID 0x06\)/);
+    assert.equal(ram1Box.querySelectorAll(".table-scroll table").length >= 2, true);
 
     select.value = "pidscan-review";
     select.dispatchEvent(new dom.dom.window.Event("change"));

@@ -258,6 +258,7 @@ test("v33 unified 8-hex boot_id provenance passes for matching transcripts and r
     ["DMR_RAM3", "42A6"],
     ["PID_SCAN_1", "4196"],
     ["PID_SCAN_5", "4196"],
+    ["PID_SCAN_NEW", "4196"],
   ]) {
     const expected = ["01B0", "FF5F", command, "00A0"];
     const pads = expected.map((word, slot) =>

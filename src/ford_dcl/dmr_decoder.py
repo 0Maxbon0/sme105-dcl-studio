@@ -16,6 +16,31 @@ PID_SCAN_BASES = {
     "PID_SCAN_4": 0xB5,
     "PID_SCAN_5": 0xF1,
 }
+PID_SCAN_NEW_LIST = (
+    0x1C, 0x29, 0x2C, 0x31,
+    0x41, 0x45, 0x47, 0x48,
+    0x58, 0x5C, 0x60, 0x65,
+    0x67, 0x69, 0x6A, 0x6B,
+    0x6D, 0x6F, 0x70, 0x83,
+    0x87, 0x88, 0x89, 0x8F,
+    0x91, 0x93, 0x96, 0x99,
+    0x9C, 0x9E, 0xA1, 0xA2,
+    0xA4, 0xA7, 0xB3, 0xB7,
+    0xBD, 0xC9, 0xCB, 0xCD,
+    0xCE, 0xD0, 0xD2, 0xD8,
+    0xDB, 0xE0, 0xE3, 0xE7,
+    0xE8, 0xE9, 0xEB, 0xF8,
+)
+SME105_AD_LABELS = {
+    0x0108: "Observed 2026-11-26: IOCC (PID 0x2E)",
+    0x010A: "Observed 2026-11-26: IVCAL (PID 0x0B)",
+    0x010C: "Observed 2026-11-26: IECT (PID 0x06)",
+    0x010E: "Observed 2026-11-26: IACT (PID 0x05)",
+    0x0112: "Observed 2026-11-26: INDS (PID 0x2F)",
+    0x0114: "Observed 2026-11-26: IEGO1 (PID 0x08)",
+    0x0116: "Observed 2026-11-26: Matches PID 0x1C",
+    0x0118: "Observed 2026-11-26: ITP (PID 0x09)",
+}
 LIVE_PIDS = frozenset((0x01, 0x0F, 0x10, 0x05, 0x06, 0x09, 0x11, 0x03, 0x04, 0x0C, 0x0D, 0x08, 0x18, 0x27, 0x28,
                        0x24, 0x25, 0x2B, 0x2A, 0x15, 0x1A, 0x1B, 0x2F, 0x2E, 0x0B, 0x0E, 0x2D,
                        0x02, 0x07, 0x12, 0x13, 0x17, 0x26, 0x30, 0x32, 0x35, 0x36, 0x37, 0x38))
@@ -199,6 +224,7 @@ def decode_ad_pairs(dmr_values: Any) -> dict[str, Any]:
             continue
         lo, hi = lo & 0xFF, hi & 0xFF
         count10 = (hi << 2) | (lo >> 6)
+        correlation_label = SME105_AD_LABELS.get(addr, "Unverified candidate")
         pairs.append({
             "address": addr,
             "highAddress": addr + 1,
@@ -209,14 +235,17 @@ def decode_ad_pairs(dmr_values: Any) -> dict[str, Any]:
             "volts": count10 * 5.0 / 1024.0,
             "lowBitsZero": (lo & 0x3F) == 0,
             "changed": bool(lo_entry.get("changed") or hi_entry.get("changed")),
-            "evidenceStatus": evidence,
+            "correlationLabel": correlation_label,
+            "evidenceStatus": SME105_AD_LABELS.get(addr, evidence),
         })
     return {"pairs": pairs, "evidenceStatus": evidence}
 
 def decode_pid_scan_blocks(input_data: Any, profile_name: str | None = None) -> dict[str, Any]:
-    """Decode mode-21H 12-bit slots for PID_SCAN_1..5 (covering PIDs 0x01..0xFF)."""
+    """Decode mode-21H 12-bit slots for PID_SCAN_1..5 and PID_SCAN_NEW (0x01..0xFF)."""
     profile = str(profile_name or (input_data.get("profile", "") if isinstance(input_data, Mapping) else "")).upper()
+    is_new_scan = profile == "PID_SCAN_NEW"
     base_pid = PID_SCAN_BASES.get(profile)
+    known_profile = is_new_scan or base_pid is not None
     blocks = _blocks(input_data)
     has_load_block = any(decode_status_block(block.get("frames", ())).get("currentMode") == 0x41 for block in blocks)
     map_load_seen = not has_load_block
@@ -229,7 +258,7 @@ def decode_pid_scan_blocks(input_data: Any, profile_name: str | None = None) -> 
         if mode == 0x41:
             map_load_seen = True
         block_result = {"blockIndex": block_index, "currentMode": mode, "samples": 0, "badParityCount": 0}
-        if base_pid is None or mode != 0x21 or not map_load_seen:
+        if not known_profile or mode != 0x21 or not map_load_seen:
             block_results.append(block_result)
             continue
         for frame in frames:
@@ -239,7 +268,8 @@ def decode_pid_scan_blocks(input_data: Any, profile_name: str | None = None) -> 
             for _slot, column, word in _data_words(frame):
                 if not 0 <= column < 4:
                     continue
-                pid = base_pid + (fid - 1) * 4 + column
+                slot_index = (fid - 1) * 4 + column
+                pid = (PID_SCAN_NEW_LIST[slot_index] if slot_index < len(PID_SCAN_NEW_LIST) else 0x100) if is_new_scan else (base_pid + slot_index)
                 if pid > 0xFF:
                     continue
                 first = word.get("firstByte", word.get("first"))
@@ -287,7 +317,7 @@ def decode_pid_scan_blocks(input_data: Any, profile_name: str | None = None) -> 
         block_results.append(block_result)
     pids = [stats[pid] for pid in sorted(stats)]
     return {
-        "profile": profile if base_pid is not None else (profile or None),
+        "profile": profile if known_profile else (profile or None),
         "blocks": block_results,
         "pids": pids,
         "nonZeroPids": [item for item in pids if item["nonZero"]],

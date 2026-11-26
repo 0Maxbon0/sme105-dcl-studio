@@ -39,6 +39,7 @@ const expected = {
   PID_SCAN_1: ["4196 / 21F6", "READ_ONLY"], PID_SCAN_2: ["4196 / 21F6", "READ_ONLY"],
   PID_SCAN_3: ["4196 / 21F6", "READ_ONLY"], PID_SCAN_4: ["4196 / 21F6", "READ_ONLY"],
   PID_SCAN_5: ["4196 / 21F6", "READ_ONLY"],
+  PID_SCAN_NEW: ["4196 / 21F6", "READ_ONLY"],
   LHBH1_46: ["466E", "STATE_CHANGING"], LHBH1_43: ["433E", "STATE_CHANGING"], LHBH1_45: ["45F4", "STATE_CHANGING"],
 };
 
@@ -90,7 +91,7 @@ test("catalogue search and category/firmware filters match names and hexadecimal
   assert.ok(filterDclCatalogue({ firmwareStatus: "SUPPORTED", firmwareVersion: "27" }).every(item => item.sendable));
   assert.deepEqual(filterDclCatalogue({ firmwareStatus: "DEFERRED", firmwareVersion: "27" }).map(item => item.id), [
     "MEM_OFF0", "PIDMAP_23", "DMR_REG", "DMR_RAM0", "DMR_RAM1", "DMR_RAM2", "DMR_RAM3",
-    "PID_SCAN_1", "PID_SCAN_2", "PID_SCAN_3", "PID_SCAN_4", "PID_SCAN_5",
+    "PID_SCAN_1", "PID_SCAN_2", "PID_SCAN_3", "PID_SCAN_4", "PID_SCAN_5", "PID_SCAN_NEW",
   ]);
   assert.equal(filterDclCatalogue({ firmwareStatus: "DEFERRED", firmwareVersion: "27" })[0].requiredFirmwareVersion, 28);
   assert.ok(filterDclCatalogue({ firmwareStatus: "DEFERRED", firmwareVersion: "24" }).every(item => item.requiredFirmwareVersion > 24));
