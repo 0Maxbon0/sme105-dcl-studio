@@ -1,11 +1,11 @@
 # SME105 DCL Studio — current implementation status
 
-**Current source: 26 November 2026,** Android **v2.2.2 / build 32** and ESP32 firmware **v31**. Hardware flash and app install are pending. See the [main README](../README.md). The 9 November 2026 rows below are historical. Old release reports document their own dates.
+**Current source: 26 November 2026,** Android **v2.3.0 / build 33** and ESP32 firmware **v32**. Hardware flash and app install are pending. See the [main README](../README.md). The 9 November 2026 rows below are historical. Old release reports document their own dates.
 
 | Area | Status | Verification boundary |
 | --- | --- | --- |
-| Native Android application | **Source v2.2.2 / build 32; install pending** | The 9 November 2026 installed build was v1.8.17 / build 19 (`adb install -r`, WebView data retained). That install is historical. |
-| ESP32 Wi-Fi firmware | **Source v31; flash pending** | The 9 November 2026 installed image was v29 `esp32dev` (esptool digest, USB `fw=29`). That flash is historical. |
+| Native Android application | **Source v2.3.0 / build 33; install pending** | The 9 November 2026 installed build was v1.8.17 / build 19 (`adb install -r`, WebView data retained). That install is historical. |
+| ESP32 Wi-Fi firmware | **Source v32; flash pending** | The 9 November 2026 installed image was v29 `esp32dev` (esptool digest, USB `fw=29`). That flash is historical. |
 | Direct ESP32 Hotspot | **Owner-reported bench PASS** | Phone paired to ESP32 without router; on isolated output demonstration, local LEDs lit; user accepted result |
 | One user-visible password | **Implemented** | WPA2 association plus internally PBKDF2-derived TCP `AUTH`; token UI removed |
 | Android/ESP32 long-term Wi-Fi stability | **Not separately certified** | No-internet Android Wi-Fi policy and session persistence need dedicated extended run evidence |

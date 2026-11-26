@@ -44,7 +44,7 @@ test("BLE authorization is cleared on reconnect and restored by a valid fw v31 i
   assert.equal(controller.state.transportStatus, "authenticating");
   controller.handleLine(EXPECTED_HELLO);
   controller.handleLine(EXPECTED_PINS);
-  controller.handleLine("STATUS SME105_USB_BRIDGE_V1 read_used=0 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 fault=0 fw=31");
+  controller.handleLine("STATUS SME105_USB_BRIDGE_V1 read_used=0 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 fault=0 fw=32");
   assert.equal(controller.state.identity.auth, "OK");
   assert.equal(controller.state.transportStatus, "connected");
   assert.equal(controller.requestVehicle("LIVE").ok, true);
@@ -86,7 +86,7 @@ test("a dropped first BLE identity reply is retried and the verified fw v31 hand
 
   controller.handleLine(EXPECTED_HELLO);
   controller.handleLine(EXPECTED_PINS);
-  controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW fault=0 fw=31");
+  controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW fault=0 fw=32");
   assert.equal(controller.state.identity.auth, "OK");
   assert.equal(controller.state.transportStatus, "connected");
   assert.equal(controller.state.phase, "idle");
@@ -104,7 +104,7 @@ test("dropped BLE PINS and STATUS replies retry only the current identity reques
     assert.equal(controller.tick(), true);
     assert.equal(sent.at(-1), dropped);
     if (dropped === "PINS") controller.handleLine(EXPECTED_PINS);
-    controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW fault=0 fw=31");
+    controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW fault=0 fw=32");
     assert.equal(controller.state.identity.auth, "OK");
     assert.equal(controller.state.transportStatus, "connected");
     assert.equal(controller.state.phase, "idle");
@@ -132,7 +132,7 @@ test("BLE identity fallback requires matching HELLO, PINS, and STATUS and never 
   incomplete.controller.onConnected("SME105-DCL", "ble");
   incomplete.controller.handleLine("HELLO OTHER_BRIDGE protocol=1");
   incomplete.controller.handleLine("PINS unexpected mapping");
-  incomplete.controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW fault=0 fw=31");
+  incomplete.controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW fault=0 fw=32");
   assert.notEqual(incomplete.controller.state.identity.auth, "OK");
 
   const olderFirmware = harness();
@@ -157,7 +157,7 @@ test("BLE identity fallback requires matching HELLO, PINS, and STATUS and never 
     assert.equal(h.controller.state.identity.auth, "DENIED", denied);
     h.controller.handleLine(EXPECTED_HELLO);
     h.controller.handleLine(EXPECTED_PINS);
-    h.controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW fault=0 fw=31");
+    h.controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW fault=0 fw=32");
     assert.equal(h.controller.state.identity.auth, "DENIED", denied);
     assert.equal(h.controller.state.link, "denied", denied);
   }
@@ -167,7 +167,7 @@ test("reboot write timeout and link drop are expected; ordinary write failures r
   const h = harness();
   identify(h.controller, { pass: "1" });
   assert.equal(h.controller.requestReboot().ok, true);
-  h.controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 armed=NONE fw=31");
+  h.controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 armed=NONE fw=32");
   assert.equal(h.controller.state.phase, "reboot");
 
   let outcome = h.controller.transportDisconnectOutcome("Bluetooth transport failed: Write timeout.");
@@ -567,24 +567,24 @@ test("operator reboot requires a fresh safe STATUS and never clears a latch auto
 test("vehicle preflight keeps a zero-counter gate and offers reboot when only lifetime counters fail", () => {
   const {controller,sent}=harness();identify(controller,{pass:'1'});
   assert.equal(controller.requestVehicle('LIVE').ok,true);
-  controller.handleLine('STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 armed=NONE out_overflow=0 transport_lost=2 usb_skipped=0 fw=31');
+  controller.handleLine('STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 armed=NONE out_overflow=0 transport_lost=2 usb_skipped=0 fw=32');
   assert.equal(sent.some(c=>c.startsWith('ARM_')||c==='TX2_BENCH'),false);
   assert.equal(controller.state.restartOffer,true);
   assert.match(controller.state.message,/transport_lost=2/);
   assert.match(controller.state.message,/Reboot bridge/);
   assert.equal(controller.requestReboot().ok,true);
-  controller.handleLine('STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 armed=NONE out_overflow=0 transport_lost=2 usb_skipped=0 fw=31');
+  controller.handleLine('STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 armed=NONE out_overflow=0 transport_lost=2 usb_skipped=0 fw=32');
   assert.equal(sent.at(-1),'REBOOT');
 });
 
 test("local TX2 bench is not blocked by lifetime transport counters", () => {
   const {controller,sent}=harness();identify(controller,{pass:'0'});
   assert.equal(controller.requestBench().ok,true);
-  controller.handleLine('STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=0 read_used=0 fault=0 armed=NONE out_overflow=0 transport_lost=3 usb_skipped=1 fw=31');
+  controller.handleLine('STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=0 read_used=0 fault=0 armed=NONE out_overflow=0 transport_lost=3 usb_skipped=1 fw=32');
   assert.equal(sent.at(-1),'TX2_BENCH');
   assert.equal(sent.some(c=>c.startsWith('ARM_')),false);
   controller.handleLine('TX2_BENCH_END result=PASS observed=01B0');
-  controller.handleLine('STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 armed=NONE out_overflow=0 transport_lost=3 usb_skipped=1 fw=31');
+  controller.handleLine('STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 armed=NONE out_overflow=0 transport_lost=3 usb_skipped=1 fw=32');
   assert.equal(controller.state.message,'Bridge self-test passed');
   assert.equal(sent.some(c=>c.startsWith('ARM_')),false);
 });
@@ -705,4 +705,50 @@ test("one live MEM experiment creates one archive and appends one comparison res
   assert.equal(controller.state.memMatrix.results[0].experimentId, "MEM");
   assert.equal(controller.state.memMatrix.results[0].recordingId, "capture-mem-1");
   assert.deepEqual(sent.filter(command => command === "ARM_MEM" || command === "READ_MEM"), ["ARM_MEM", "READ_MEM"]);
+});
+
+test("IW1 modeAccepted recognizes all requested variants and requestReboot checks bleAuthConfirmed", () => {
+  const modes = {
+    PIDMAP_23: 0x23, DMR_REG: 0x22, DMR_RAM0: 0x22, DMR_RAM1: 0x22,
+    ECU_STATUS: 0x03, DMRMAP: 0x24, BOTH: 0x27, PIDMAP_TX: 0x41, DMRMAP_TX: 0x42, MEM_SINGLE: 0x42,
+  };
+  const vparityWord = (high, nibble) => {
+    const low = (((((high >> 4) ^ (high & 0x0f) ^ nibble ^ 0x0a) & 0x0f) << 4) | nibble) & 0xff;
+    return [high, low];
+  };
+  for (const [variant, mode] of Object.entries(modes)) {
+    const { controller } = harness();
+    identify(controller, { pass: "1", fw: "32" });
+    assert.equal(controller.requestVehicle(variant).ok, true, variant);
+    controller.handleLine("STATUS SME105_USB_BRIDGE_V1 read_used=0 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 fw=32 pad_evidence=2 out_overflow=0 transport_lost=0 usb_skipped=0 fault=0");
+    controller.handleLine(`EVENT read_armed variant=${variant} valid_ms=15000 no_tx_yet=1`);
+    controller.handleLine("EVENT session=READ_CANDIDATE epoch=1 boot_id=1");
+    let t = 1000;
+    const emitWord = (b0, b1) => {
+      controller.handleLine(`RX t_us=${t} byte=${b0.toString(16).toUpperCase().padStart(2, "0")}`);
+      controller.handleLine(`RX t_us=${t + 1000} byte=${b1.toString(16).toUpperCase().padStart(2, "0")}`);
+    };
+    for (let fid = 0; fid < 16; fid += 1) {
+      const frameT = t;
+      emitWord(0x00, 0x00); // sync (slot 0)
+      t = frameT + 2500;
+      emitWord(...vparityWord(0x00, fid)); // ID word (slot 1)
+      t = frameT + 5000;
+      emitWord(...vparityWord(fid === 4 ? mode : 0x00, 0)); // IW1 (slot 2)
+      t = frameT + 10000;
+    }
+    controller.handleLine("END reason=16 ro_bytes=96 ro_lost=0 uart_errors=0 evidence=2 epoch=1 boot_id=1 witness_started=4 witness_verified=4 pad_verified=4 words_started=4 DE=LOW");
+    assert.equal(controller.state.ecuStatus.currentMode, mode, variant);
+    assert.equal(controller.state.ecuStatus.modeAccepted, true, variant);
+  }
+
+  const bleReboot = harness();
+  bleReboot.controller.onConnected("SME105-DCL", "ble");
+  bleReboot.controller.handleLine(EXPECTED_HELLO);
+  bleReboot.controller.handleLine(EXPECTED_PINS);
+  bleReboot.controller.handleLine("STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 armed=NONE fw=32 profile=BLE ble_auth=1");
+  // Simulate missed AUTH OK string while v32 ble_auth=1 confirmed auth.
+  bleReboot.controller.state.identity.auth = "";
+  assert.equal(bleReboot.controller.requestReboot().ok, true);
+  assert.equal(bleReboot.sent.at(-1), "STATUS");
 });

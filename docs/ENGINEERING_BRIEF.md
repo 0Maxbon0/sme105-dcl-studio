@@ -3,10 +3,10 @@
 **Independent automotive diagnostics and embedded-systems research**
 
 - **Target under study:** European Ford Escort 1998, 1.6 Zetec-E, Ford EEC-IV SME-105 PCM (`97AB-12A650-KA`)
-- **Software source:** Android `2.2.2` / build `32`; ESP32 bridge firmware `31` (source only; flash and install pending)
+- **Software source:** Android `2.3.0` / build `33`; ESP32 bridge firmware `32` (source only; flash and install pending)
 - **Maintainer:** Basita (بسيطة) · **Status:** experimental research, not a certified diagnostic instrument
 
-**26 November 2026 source:** Android **v2.2.2** / build **32** and ESP32 firmware **v31**. Hardware flash and app install are pending. The last installed pair, Android v2.2.1 / build 31 and firmware v30, is historical.
+**26 November 2026 source:** Android **v2.3.0** / build **33** and ESP32 firmware **v32**. Hardware flash and app install are pending. The last installed pair, Android v2.2.1 / build 31 and firmware v30, is historical.
 
 **25 November update (historical):** The v30 BLE bridge passed the isolated TX2 self-test and initial DCL transmission with the ECU disconnected. Android v2.1.1 was installed and its brand motion verified. The 26 November v2.2.0 release adds the shared choice-sheet system; v2.2.1 separates review completion from diagnostic validity. Vehicle ECU response is not established by these checks. See [current release notes](BRANDING_RELEASE.md).
 

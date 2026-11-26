@@ -1,6 +1,7 @@
 /** Operation controller. Timers stay outside; call tick() with the injected clock. */
 
 import { createCartDecoder } from "./cart.js";
+import { decodeStatusBlock } from "./cart-status.js";
 import { ALL_LIVE_PIDS, PIDS, pidSetForVariant, summarizeSeries } from "./pids.js";
 import {
   TIMEOUTS,
@@ -44,6 +45,15 @@ function parseResumeLine(raw) {
     if (item) fields[item[1]] = item[2];
   }
   return { ok: match[1] === "OK", fields };
+}
+
+/** Extract RX and compact RXB byte payloads from a raw MEM capture. */
+export function extractMemResponseHex(lines) {
+  return (Array.isArray(lines) ? lines : String(lines ?? "").split(/\r?\n/)).flatMap(line => {
+    const rx = /^RX\s+t_us=\d+\s+byte=([0-9A-F]{2})/i.exec(String(line));
+    const rxb = /^RXB\s+t_us=\d+\s+(?:seq_start=\d+\s+)?data=([0-9A-F]+)\s+dt=/i.exec(String(line));
+    return rx ? [rx[1].toUpperCase()] : rxb ? (rxb[1].match(/.{2}/g) || []).map(byte => byte.toUpperCase()) : [];
+  }).join(" ");
 }
 
 const CATALOGUE_ENTRIES = Object.values(COMMAND_CATALOGUE);
@@ -132,6 +142,10 @@ function statusCanRearm(parsed) {
     parsed.fields.read_used === "0" && parsed.fields.fault === "0";
 }
 
+function bleAuthConfirmed(state, fields = state.status?.fields || {}) {
+  return state.identity.auth === "OK" || (state.transport === "ble" && Number(fields.fw) >= 32 && fields.profile === "BLE" && fields.ble_auth === "1");
+}
+
 export function createController({ now = () => Date.now(), send = () => {} } = {}) {
   const listeners = new Set();
   const state = {
@@ -143,6 +157,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     status: null,
     bench: { result: "", pass: false },
     rom: null,
+    ecuStatus: { currentMode: null, nextMode: null, romId: null, romIdSwapped: null, dmrBase: null, dclFlags: null, selfTestComplete: null, validStatusBlocks: 0, modeAccepted: false, bit14TransitionCount: 0 },
     battery: null,
     log: [],
     op: null,
@@ -493,7 +508,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     state.bench.pass = parsed.fields.tx2_bench_pass === "1";
     if (state.phase === "discovery_status") {
       const ok = state.link === "ready" &&
-        (state.transport !== "ble" || state.identity.auth === "OK") && statusCanRearm(parsed);
+        (state.transport !== "ble" || bleAuthConfirmed(state, parsed.fields)) && statusCanRearm(parsed);
       const result = {
         ok,
         status: state.status,
@@ -520,14 +535,14 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
         else beginRetainedHold();
         return;
       }
-      // fw v31 only processes BLE commands after both the encrypted BLE link
+      // fw v31+ processes BLE commands after both the encrypted BLE link
       // and tcpAuthenticated are true. A matching HELLO + PINS + STATUS is
       // therefore proof that the authenticated command path worked, even if
       // AUTH OK was lost or not re-emitted on an already-authenticated link.
       if (state.transport === "ble" && state.link === "ready" &&
           state.identity.auth !== "DENIED" && state.identity.helloOk === true &&
           state.identity.pinsOk === true && parsed.identity === "SME105_USB_BRIDGE_V1" &&
-          parsed.fields.fw === "31") {
+          Number(parsed.fields.fw) >= 31) {
         state.identity.auth = "OK";
         state.transportStatus = "connected";
       }
@@ -545,7 +560,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     }
     if (state.phase === "reboot_status") {
       const authOk = state.link === "ready" &&
-        (state.transport !== "ble" || state.identity.auth === "OK") &&
+        (state.transport !== "ble" || bleAuthConfirmed(state, parsed.fields)) &&
         state.identity.helloOk === true && state.identity.pinsOk === true;
       const diagnostics = `Transport counters (diagnostic): ${counterDiagnostic(parsed)}.`;
       if (!authOk || !rebootIdleAllows(parsed)) {
@@ -625,14 +640,30 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       if (sameBoot && sameSession) return;
     }
     if (parsed.type === "session_start" && !state.op.session.started) {
-      state.cart = createCartDecoder(pidSetForVariant(state.op.variant), state.archive ? {
+      state.cart = createCartDecoder(pidSetForVariant(state.op.variant), {
+        onBlock(frames) {
+          const decoded = decodeStatusBlock(frames);
+          if (decoded.currentMode === null && decoded.parityValidStatusWords === 0) return;
+          const previous = state.ecuStatus;
+          const requestedMode = ({
+            "0E": 0x26, A4: 0x26, KOEO: 0x25, KOER: 0x25, KOEO_ALT: 0x25,
+            LIVE: 0x21, LIVE2: 0x21, LIVE3: 0x21, ALL: 0x21, PID_VALUES: 0x21,
+            PIDMAP_TX: 0x41, PIDMAP_23: 0x23, ECU_STATUS: 0x03, DMRMAP: 0x24,
+            DMR: 0x22, BOTH: 0x27, MEM: 0x22, MEM_OFF0: 0x22, MEM_PARITY: 0x22,
+            MEM_SINGLE: 0x42, DMRMAP_TX: 0x42, DMR_REG: 0x22, DMR_RAM0: 0x22, DMR_RAM1: 0x22,
+          })[state.op?.variant];
+          const bit14Transition = previous.selfTestComplete === false && decoded.selfTestComplete === true;
+          state.ecuStatus = { ...decoded, validStatusBlocks: (previous.validStatusBlocks || 0) + (decoded.parityValidStatusWords > 0 ? 1 : 0), modeAccepted: previous.modeAccepted || (requestedMode != null && decoded.currentMode === requestedMode), bit14TransitionCount: (previous.bit14TransitionCount || 0) + (bit14Transition ? 1 : 0) };
+        },
+        ...(state.archive ? {
         historyLimit: 512,
         onSample(sample) {
           sample.receivedAt = now();
           state.archive.sample(sample);
           recordDiagnosticSample(sample, { variant: state.op?.variant || "", source: state.op?.source || "bridge" });
         },
-      } : {});
+        } : {}),
+      });
     }
     if (parsed.type === "session_start" && !session.started) {
       session.sessionId = parsed.fields?.session_id ?? parsed.fields?.epoch ?? null;
@@ -789,6 +820,10 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       touch();
       return;
     }
+    if (parsed.type === "event" && parsed.raw.startsWith("EVENT idle_reset ")) {
+      state.message = "Bridge read latch cleared; refreshing STATUS.";
+      send("STATUS"); touch(); return;
+    }
     if ((state.phase === "identify_hello" || state.phase === "identify_pins" || state.phase === "identify_status") && parsed.type === "denied") {
       state.deadline = null;
       if (parsed.reason === "recovering") {
@@ -918,7 +953,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
   function beginPrecheck(op) {
     if (state.review?.active) return "Exit offline review before a vehicle operation";
     if (state.link !== "ready") return "not connected";
-    if (state.transport === "ble" && state.identity.auth !== "OK") return "bridge authentication pending";
+    if (state.transport === "ble" && !bleAuthConfirmed(state)) return "bridge authentication pending";
     if (state.phase !== "idle") return "busy";
     if (state.identity.helloOk !== true || state.identity.pinsOk !== true) return "bridge identity not verified";
     if (op.kind !== "live" && (!state.archive || state.archive.variant !== op.variant || state.archive.closed)) state.archive = null;
@@ -926,6 +961,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     op.source = state.transport === "demo" ? "simulation" : "bridge";
     state.restartOffer = false;
     state.restartReason = "";
+    state.ecuStatus = { currentMode: null, nextMode: null, romId: null, romIdSwapped: null, dmrBase: null, dclFlags: null, selfTestComplete: null, validStatusBlocks: 0, modeAccepted: false, bit14TransitionCount: 0 };
     state.op = op;
     if (!op.manualBench || op.variant) {
       state.lastSession = null;
@@ -1182,6 +1218,46 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       return { ok: true };
     },
     requestAllLive() { return this.requestVehicle("ALL"); },
+    requestPassiveCapture(variant) {
+      if (!["LISTEN_9600", "OBSERVE"].includes(variant)) return { ok: false, error: "unknown passive capture" };
+      if (state.review?.active) return { ok: false, error: "Exit offline review before a bridge operation" };
+      if (state.link !== "ready" || state.phase !== "idle" || state.combined?.active) return { ok: false, error: "Connect an idle authenticated bridge before passive capture." };
+      if (state.transport === "ble" && !bleAuthConfirmed(state)) return { ok: false, error: "bridge authentication pending" };
+      if (state.identity.helloOk !== true || state.identity.pinsOk !== true) return { ok: false, error: "bridge identity not verified" };
+      if (variant === "LISTEN_9600" && Number(state.status?.fields?.fw) < 30) return { ok: false, error: "Passive 9600 listen requires firmware v30 or newer." };
+      if (variant === "OBSERVE" && state.status?.fields?.tx2_bench_pass !== "1") return { ok: false, error: "OBSERVE is blocked until TX2_BENCH passes on this boot." };
+      if (variant === "OBSERVE" && state.status?.fields?.observe_used !== "0") return { ok: false, error: "OBSERVE is blocked because its once-per-boot latch is used or unknown." };
+      state.lastSession = null;
+      state.op = { variant, kind: "passive", startedAt: now(), source: "bridge", session: createSession(), forceStatus: null };
+      state.ecuStatus = { currentMode: null, nextMode: null, romId: null, romIdSwapped: null, dmrBase: null, dclFlags: null, selfTestComplete: null, validStatusBlocks: 0, modeAccepted: false, bit14TransitionCount: 0 };
+      state.phase = "read";
+      state.cart = createCartDecoder(null, { onBlock(frames) {
+        const decoded = decodeStatusBlock(frames);
+        if (decoded.currentMode !== null || decoded.parityValidStatusWords) {
+          const previous = state.ecuStatus;
+          const bit14Transition = previous.selfTestComplete === false && decoded.selfTestComplete === true;
+          state.ecuStatus = { ...decoded, validStatusBlocks: (previous.validStatusBlocks || 0) + (decoded.parityValidStatusWords ? 1 : 0), modeAccepted: false, bit14TransitionCount: (previous.bit14TransitionCount || 0) + (bit14Transition ? 1 : 0) };
+        }
+      } });
+      state.trust = "progress";
+      state.message = variant === "LISTEN_9600" ? "Listening passively at 9600 baud · zero vehicle TX" : "Observing the bus at 2400 baud · bridge safety latch required";
+      arm(VARIANTS[variant].timeoutMs);
+      send(variant);
+      touch();
+      return { ok: true };
+    },
+    resetIdle() {
+      const fields = state.status?.fields || {};
+      const allowedFault = new Set(["0", "1", "2", "3", "4", "5", "15", "16"]);
+      if (state.review?.active) return { ok: false, error: "Exit offline review before a bridge operation" };
+      if (state.phase !== "idle") return { ok: false, error: "busy" };
+      if (state.transport === "ble" && !bleAuthConfirmed(state)) return { ok: false, error: "bridge authentication pending" };
+      if (state.identity.helloOk !== true || state.identity.pinsOk !== true) return { ok: false, error: "bridge identity not verified" };
+      if (state.link !== "ready" || fields.stage !== "0" || fields.DE !== "LOW" || fields.read_used !== "1" || !allowedFault.has(fields.fault)) {
+        return { ok: false, error: `RESET_IDLE disabled: requires connected IDLE, DE=LOW, read_used=1 and a rearmable fault (0–5, 15, 16). Fault ${fields.fault ?? "unknown"} may require reboot.` };
+      }
+      send("RESET_IDLE"); state.message = "Clearing the read latch…"; touch(); return { ok: true };
+    },
     requestSurvey() {
       if (state.phase !== "idle" || state.combined?.active) return { ok: false, error: "busy" };
       const previous = state.combined;
@@ -1209,7 +1285,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       if (state.review?.active) return { ok: false, error: "Exit offline review before a bridge operation" };
       if (state.combined?.active) return { ok: false, error: "busy" };
       if (state.link !== "ready") return { ok: false, error: "not connected" };
-      if (state.transport === "ble" && state.identity.auth !== "OK") return { ok: false, error: "bridge authentication pending" };
+      if (state.transport === "ble" && !bleAuthConfirmed(state)) return { ok: false, error: "bridge authentication pending" };
       if (state.phase !== "idle") return { ok: false, error: "busy" };
       if (state.identity.helloOk !== true || state.identity.pinsOk !== true) return { ok: false, error: "bridge identity not verified" };
       state.restartOffer = false;
@@ -1432,11 +1508,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
         const session = capture.session;
         const end = session.verdict?.end || null;
         const responseBytes = end?.ro_bytes ?? session.dclProbe?.responseBytes ?? 0;
-        const responseHex = latestDclCaptureLines(state.log).flatMap(line => {
-          const rx = /^RX\s+t_us=\d+\s+byte=([0-9A-F]{2})/.exec(line);
-          const rxb = /^RXB\s+t_us=\d+\s+data=([0-9A-F]+)/.exec(line);
-          return rx ? [rx[1]] : rxb ? rxb[1].match(/.{2}/g) || [] : [];
-        }).join(" ");
+        const responseHex = extractMemResponseHex(latestDclCaptureLines(state.log));
         const zeroResponse = responseBytes === 0 && end && [15, 16].includes(end.reason) && end.de === "LOW" &&
           end.ro_lost === 0 && end.uart_errors === 0 && !(session.bridgeFaults || []).length;
         const result = {

@@ -57,6 +57,7 @@ const koerGuide = createKoerGuide({ journal: (type, detail) => {
   return pending;
 } });
 let koerEvidenceCount = 0;
+let koerBit14EvidenceCount = 0;
 const nativeApp = () => !!window.Capacitor?.isNativePlatform?.();
 
 function isLiveVariant(variant) {
@@ -471,9 +472,13 @@ function refreshJournal() {
 
 function auditState(state) {
   if (state.op?.variant === "KOER") {
-    if (koerGuide.state.sessionId !== state.op.startedAt) { koerGuide.start(state.op.startedAt); koerEvidenceCount = 0; }
+    if (koerGuide.state.sessionId !== state.op.startedAt) { koerGuide.start(state.op.startedAt); koerEvidenceCount = 0; koerBit14EvidenceCount = 0; }
     const evidence = state.cart?.snapshot()?.evidence || [];
     for (; koerEvidenceCount < evidence.length; ++koerEvidenceCount) koerGuide.evidence({ ...evidence[koerEvidenceCount], source: state.op.source });
+    while (koerBit14EvidenceCount < (state.ecuStatus?.bit14TransitionCount || 0)) {
+      koerGuide.evidence({ type: "IW1_BIT14_TRANSITION", previous: false, value: true, label: "IW1 Bit 14 observed", source: state.op.source });
+      koerBit14EvidenceCount += 1;
+    }
   }
 
   state.koerGuide = koerGuide.state;
@@ -1097,6 +1102,26 @@ async function startVehicleOperation(variant, experimentMetadata = {}) {
   }
 }
 
+async function startPassiveCapture(variant) {
+  const state = controller.state;
+  try {
+    const archive = trackRecording(await createRecording(variant, error => controller.failRecording(`Passive capture stopped: ${error.message}`), readStorage("eeciv-unit-system") || "metric", {
+      appVersion: APP_VERSION, firmwareIdentity: firmwareIdentitySnapshot(), passive: true,
+    }));
+    archive.line(`CAPTURE_START variant=${variant} passive=1 zero_tx=${variant === "LISTEN_9600" ? 1 : 0} started=${archive.started}`);
+    for (const line of [state.identity.hello, state.identity.pins, state.status?.raw]) if (line) archive.line(line);
+    if (state.phase !== "idle" || state.link !== "ready") {
+      await archive.finish({ valid: false, status: "INCOMPLETE", reasons: ["Bridge is not connected and idle"] });
+      return { ok: false, error: "Connect an idle bridge before passive capture." };
+    }
+    controller.setArchive(archive);
+    const result = controller.requestPassiveCapture(variant);
+    if (!result.ok) await archive.finish({ valid: false, status: "INCOMPLETE", reasons: [result.error] });
+    await refreshRecordings();
+    return result;
+  } catch (error) { return { ok: false, error: `Cannot start passive capture: ${error.message}` }; }
+}
+
 async function createExperimentRecording(variant, candidate, runMetadata = {}) {
   const metadata = {
     appVersion: APP_VERSION,
@@ -1576,6 +1601,26 @@ function wire() {
   document.querySelectorAll("[data-operator-marker]").forEach(button => button.addEventListener("click", async () => {
     try { const event = koerGuide.confirm(button.dataset.operatorMarker); if (!await operatorSave) throw new Error("Operator marker was not saved; diagnostic storage failed"); await refreshKoerJournal(); document.getElementById("operator-marker-status").textContent = `Human report saved: ${new Date(event.at).toLocaleTimeString()} · not ECU confirmed`; }
     catch (error) { document.getElementById("operator-marker-status").textContent = error.message; }
+  }));
+  document.getElementById("listen-9600").addEventListener("click", () => {
+    void startPassiveCapture("LISTEN_9600").then(result => { if (!result.ok) controller.state.message = result.error; renderApp(controller.state); });
+  });
+  document.getElementById("observe-2400").addEventListener("click", () => ask(
+    "Start 2400-Baud Bus Observe?",
+    "OBSERVE is treated as vehicle-active by firmware. It requires TX2_BENCH to have passed this boot and can be used only once per boot. The firmware enforces both latches. Proceed only with the vehicle stationary and the correct conditions.",
+    () => startPassiveCapture("OBSERVE"),
+  ));
+  document.getElementById("reset-idle-btn").addEventListener("click", () => {
+    const result = controller.resetIdle();
+    if (!result.ok) controller.state.message = result.error;
+    renderApp(controller.state);
+  });
+  document.querySelectorAll("[data-output-step]").forEach(input => input.addEventListener("change", async () => {
+    const at = new Date().toISOString();
+    const observation = document.getElementById("output-observation").value.trim();
+    const detail = { step: input.dataset.outputStep, checked: input.checked, observation, at, ecuBit14Observed: controller.state.ecuStatus?.selfTestComplete === true };
+    await recordDiagnosticEvent("OUTPUT_STATE_CHECK_MARKER", detail, "operator");
+    document.getElementById("output-state-log").textContent = `${at} · ${detail.step} ${detail.checked ? "checked" : "cleared"}${observation ? ` · ${observation}` : ""} · human observation, not ECU confirmation`;
   }));
   const storedMode = readStorage("eeciv-stored-code-mode");
   if (storedMode === "0E" || storedMode === "A4") document.getElementById("stored-code-mode").value = storedMode;

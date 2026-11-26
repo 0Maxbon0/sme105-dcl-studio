@@ -3,7 +3,7 @@
 **As of 2026-11-09** · Owner-maintained experimental tooling for the 1998 Ford Escort 1.6 Zetec-E EEC-IV SME105 (`97AB-12A650-KA`). The former Python localhost GUI is retired; Android native app + ESP32 direct SoftAP and the offline Python CLI are maintained.
 
 > **Historical physical deployment snapshot (9 November 2026).**
-> Current **local source** is Android **v2.2.2 / build 32** and ESP32 firmware **v31**, as documented in the [main README](README.md). Hardware flash and app install of that source are **pending**. The table below is the 9 November deployment, not the current source, and it is **not** proof of a newer APK being installed or a new vehicle test.
+> Current **local source** is Android **v2.3.0 / build 33** and ESP32 firmware **v32**, as documented in the [main README](README.md). Hardware flash and app install of that source are **pending**. The table below is the 9 November deployment, not the current source, and it is **not** proof of a newer APK being installed or a new vehicle test.
 
 ## Historical deployment (9 November 2026)
 

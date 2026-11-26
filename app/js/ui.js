@@ -173,7 +173,7 @@ export function protocolFramingEntries() {
   return Object.values(EXPERIMENT_CATALOGUE).filter(item => item.classification === "CONTROL");
 }
 
-/** The Explorer lists only the 26 actual executable candidates, including the two guided procedures. */
+/** Includes executable candidates and blocked reference-only rows; control/framing words stay separate. */
 export function executableCatalogueEntries(catalogue = EXPERIMENT_CATALOGUE) {
   return Object.values(catalogue).filter(item => item.classification !== "CONTROL");
 }
@@ -184,6 +184,8 @@ export function filterDclCatalogue({ query = "", category = "ALL", firmwareStatu
   const searchAsHex = !!hex && /^[0-9A-F]+$/.test(hex);
   return executableCatalogueEntries(catalogue).filter(item => {
     if (category !== "ALL" && item.classification !== category) return false;
+    // Reference-only blocked modes have no bridge firmware compatibility state.
+    if (firmwareStatus !== "ALL" && !item.sendable) return false;
     const compatible = item.sendable && firmwareCompatibility(item, firmwareVersion).supported;
     if (firmwareStatus === "SUPPORTED" && !compatible) return false;
     if (firmwareStatus === "DEFERRED" && compatible) return false;
@@ -1254,7 +1256,8 @@ export function renderSettings(state) {
   }
 
   const connected = state.link === "ready";
-  const authenticated = connected && (state.identity.auth === "OK" || (state.transport === "wifi" && state.wifiAuthenticated));
+  const bleAuthV32 = state.transport === "ble" && Number(state.status?.fields?.fw) >= 32 && state.status?.fields?.profile === "BLE" && state.status?.fields?.ble_auth === "1";
+  const authenticated = connected && (state.identity.auth === "OK" || bleAuthV32 || (state.transport === "wifi" && state.wifiAuthenticated));
   const helloComplete = state.identity.helloOk === true && state.identity.pinsOk === true && !!state.status;
   let connectionState = state.transport === "demo" ? "Demo Replay" : "Disconnected";
   if (state.transport !== "demo" && (state.transportStatus === "denied" || state.link === "denied")) connectionState = "Denied";
@@ -1285,6 +1288,29 @@ export function renderSettings(state) {
     const fw = state.status?.fields?.fw;
     fwVersion.textContent = fw ? `Firmware: v${fw}` : (connected ? "Firmware: Identifying…" : "Firmware: Not connected");
   }
+  const profile = $("settings-fw-profile");
+  if (profile) profile.textContent = `Bridge profile: ${state.status?.fields?.profile || (state.status?.fields?.fw ? "Legacy / unspecified" : "Unknown")}`;
+  const reset = $("reset-idle-btn");
+  const f = state.status?.fields || {};
+  const rearmableFault = new Set(["0", "1", "2", "3", "4", "5", "15", "16"]).has(f.fault);
+  const resetAllowed = state.link === "ready" && f.stage === "0" && f.DE === "LOW" && f.read_used === "1" && rearmableFault;
+  if (reset) reset.disabled = !resetAllowed;
+  const resetHelp = $("reset-idle-help");
+  if (resetHelp) resetHelp.textContent = resetAllowed
+    ? "Read latch can be cleared in safe IDLE."
+    : f.fault === "19" ? "Disabled: RX_SILENCE fault 19 is latched; Reboot is required."
+      : f.fault && !rearmableFault ? `Disabled: fault ${f.fault} is latched; Reboot is required.`
+        : "Disabled until connected with stage=0, DE=LOW, read_used=1 and a rearmable fault (0–5, 15, 16).";
+}
+
+function renderEcuStatus(node, ecu) {
+  if (!node || !ecu) return;
+  const modes = { 0x21: "PID Values", 0x25: "Self-Test", 0x22: "DMR Values", 0x23: "PID Map", 0x03: "ECU Status", 0x26: "Stored Codes", 0x24: "DMR Map", 0x27: "Combined Values" };
+  const fmt = value => Number.isInteger(value) ? value.toString(16).toUpperCase().padStart(2, "0") : "—";
+  const modeLabel = value => value == null ? "—" : `${fmt(value)} · ${modes[value] || "Unknown mode"}`;
+  const current = ecu.currentMode == null ? "No IW1 mode transition observed" : `IW1 observed mode 0x${fmt(ecu.currentMode)} across ${ecu.validStatusBlocks || 0} blocks`;
+  const rom = ecu.romId == null ? "—" : `${ecu.romId.toString(16).toUpperCase().padStart(4, "0")} · bytes ${(ecu.romId & 255).toString(16).toUpperCase().padStart(2, "0")}/${((ecu.romId >> 8) & 255).toString(16).toUpperCase().padStart(2, "0")}`;
+  node.innerHTML = `<h3>ECU Status (IW1)</h3><p><strong>Active DIAGMODE:</strong> ${modeLabel(ecu.currentMode)} · <strong>Next:</strong> ${modeLabel(ecu.nextMode)}</p><p><strong>ROM ID:</strong> ${rom} · <strong>DMR Base:</strong> ${ecu.dmrBase == null ? "—" : ecu.dmrBase.toString(16).toUpperCase().padStart(4, "0")}</p><p><strong>DCL Flags:</strong> ${ecu.dclFlags == null ? "—" : ecu.dclFlags.toString(16).toUpperCase().padStart(4, "0")} · <span class="tag">Self-Test Complete (Bit 14): ${ecu.selfTestComplete == null ? "Unknown" : ecu.selfTestComplete ? "Set" : "Clear"}</span></p><p><strong>IW1 Mode Verification:</strong> ${current}${ecu.modeAccepted ? " · requested mode observed in IW1" : ""}</p><small>Mode verification reflects IW1 observations and is separate from firmware ecu_verified.</small>`;
 }
 
 export function render(state) {
@@ -1294,7 +1320,8 @@ export function render(state) {
   const linked = state.link === "ready";
   const codesWarning = $("codes-link-warning"); if (codesWarning) codesWarning.hidden = linked;
   const dclWarning = $("dcl-link-warning"); if (dclWarning) dclWarning.hidden = linked;
-  const authenticated = linked && (state.identity.auth === "OK" || (state.transport === "wifi" && state.wifiAuthenticated));
+  const bleAuthV32 = state.transport === "ble" && Number(state.status?.fields?.fw) >= 32 && state.status?.fields?.profile === "BLE" && state.status?.fields?.ble_auth === "1";
+  const authenticated = linked && (state.identity.auth === "OK" || bleAuthV32 || (state.transport === "wifi" && state.wifiAuthenticated));
   const demoTransport = state.transport === "demo";
   const activeTransport = state.transport === "wifi" || state.transport === "ble"
     ? state.transport : readStored("sme105-transport") === "ble" ? "ble" : "wifi";
@@ -1337,6 +1364,21 @@ export function render(state) {
   $("status-raw").textContent = redactDiagnostic(state.status?.raw || state.identity.hello || "");
 
   renderSettings(state);
+  renderEcuStatus($("ecu-status-live"), state.ecuStatus);
+  renderEcuStatus($("ecu-status-diagnostics"), state.ecuStatus);
+  const listen = $("listen-9600"); if (listen) listen.disabled = !linked || busy || !!state.recovering || !!state.review?.active || (fields.fw && Number(fields.fw) < 30);
+  const observe = $("observe-2400"); if (observe) observe.disabled = !linked || busy || !!state.recovering || !!state.review?.active || fields.tx2_bench_pass !== "1" || fields.observe_used !== "0";
+  const passiveStatus = $("passive-monitor-status");
+  if (passiveStatus) passiveStatus.textContent = state.op?.kind === "passive" ? `${state.op.variant} · listening. IW1 blocks observed: ${state.ecuStatus?.validStatusBlocks || 0}.` : state.lastSession?.kind === "passive" ? `Last passive capture · ${state.lastSession.variant} · ${state.lastSession.verdict?.status || "saved"}.` : "No passive capture running.";
+  const bit14Box = $("output-koeo-bit14");
+  const koeoBit14Observed = state.ecuStatus?.selfTestComplete === true && state.ecuStatus.currentMode === 0x25;
+  if (bit14Box) bit14Box.textContent = koeoBit14Observed
+    ? "KOEO Self-Test Complete (IW1 Bit 14) observed."
+    : "KOEO Bit 14 completion not observed.";
+  const bit14Step = document.querySelector('[data-output-step="bit14"]');
+  if (bit14Step) { bit14Step.checked = koeoBit14Observed; bit14Step.disabled = true; }
+  const throttleStep = document.querySelector('[data-output-step="throttle"]');
+  if (throttleStep) throttleStep.disabled = !koeoBit14Observed;
 
   const actions = ["read-codes-btn", "koeo-btn", "koer-btn", "live-start", "offline-btn", "bench-btn", "reboot-btn", "clear-btn"];
   for (const id of actions) $(id).disabled = !linked || busy || !!state.recovering || !!state.review?.active;

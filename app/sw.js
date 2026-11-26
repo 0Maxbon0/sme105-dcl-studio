@@ -1,4 +1,4 @@
-const CACHE_NAME = 'eeciv-v2.2.2';
+const CACHE_NAME = 'eeciv-v2.3.0';
 const FILES = [
   "./",
   "./index.html",
@@ -37,7 +37,7 @@ const FILES = [
   "./icons/nav-settings.svg",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
-  "./js/app.js?v=32",
+  "./js/app.js?v=33",
   "./js/ui.js",
   "./js/strings.js",
   "./js/protocol.js",
@@ -67,6 +67,7 @@ const FILES = [
   "./js/analysis-ui.js",
   "./js/frame-inspector.js",
   "./js/cart-status.js",
+  "./js/dmr-decoder.js",
   "./js/capture-comparison.js",
   "./js/codes-db.js",
   "./js/controller.js",

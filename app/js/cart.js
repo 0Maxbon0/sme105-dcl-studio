@@ -17,7 +17,7 @@ export function formatCode(data) {
   return data.toString(16).toUpperCase().padStart(3, "0");
 }
 
-export function createCartDecoder(pidSet = null, { onSample = null, historyLimit = Infinity } = {}) {
+export function createCartDecoder(pidSet = null, { onSample = null, onBlock = null, historyLimit = Infinity } = {}) {
   let lastWireTime = null, unwrappedTime = 0;
   const dec = {
     pending: [],
@@ -88,6 +88,7 @@ export function createCartDecoder(pidSet = null, { onSample = null, historyLimit
     const complete = block.length === 16 && block.every((frame, i) => frame.fid === i);
     if (complete && mode === 0x25) ++dec.completeBlocks25;
     if (complete && mode === 0x26) ++dec.completeBlocks26;
+    if (onBlock) onBlock(block);
     if (mode === 0x25) dec.blocks25 += 1;
     if (mode === 0x26) dec.blocks26 += 1;
     if (mode === 0x22) {

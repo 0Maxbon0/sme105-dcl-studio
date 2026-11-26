@@ -34,7 +34,8 @@ test("full 32,862-byte KOER replay preserves exact frames, code words, source cl
 test("KOEO has the same result bit; neither test can generate a real-time operator prompt",()=>{
   const events=[];const g=createKoerGuide({journal:(type,detail)=>events.push({type,detail}),now:()=>42});g.start("test");
   for(const name of ["koeo","main-koer"]){const {cart}=replay(name);assert.ok(cart.evidence.some(e=>e.type==="RESULT_PHASE"));cart.evidence.forEach(g.evidence);}
-  assert.equal(g.state.prompt,null);assert.equal(g.state.phase,"RESULT_PHASE");
+  assert.equal(g.state.prompt,null);assert.equal(g.state.phase,"AWAITING_ECU");
+  g.evidence({ type:"IW1_BIT14_TRANSITION", previous:false, value:true });assert.equal(g.state.phase,"RESULT_PHASE");assert.equal(g.state.bit14Observed,true);
   g.confirm("throttle-reported");assert.equal(events.at(-1).detail.source,"human");assert.equal(events.at(-1).detail.ecuConfirmed,false);
   g.finish({timedOut:true});assert.equal(g.state.phase,"TIMED_OUT");assert.equal(g.state.verifiedSuccess,false);
   assert.throws(()=>g.confirm("external-cue"),/No active/);

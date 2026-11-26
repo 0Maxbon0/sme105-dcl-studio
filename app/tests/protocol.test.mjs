@@ -8,6 +8,7 @@ import {
   DCL_PROBE_VARIANTS,
   DCL_BLOCKED_CANDIDATES,
   EXPERIMENT_CATALOGUE,
+  FACTORY_PROCEDURES,
   PROTOCOL_FRAMING_REFERENCE,
   VARIANTS,
   dclVParityByte,
@@ -127,14 +128,14 @@ test("evidence classification defines all five canonical levels and catalogue me
   assert.equal(evidenceLevelName(6), EVIDENCE_LEVEL_NAMES[1]);
 
   const catalogue = Object.values(EXPERIMENT_CATALOGUE);
-  assert.equal(catalogue.length, 26);
-  assert.equal(new Set(catalogue.map(item => item.id)).size, 26);
+  assert.equal(catalogue.length, 33);
+  assert.equal(new Set(catalogue.map(item => item.id)).size, 33);
   const expectedLevels = {
     ECU_STATUS: 2, STORED_0E: 4, STORED_A4: 4, CLEAR_DTC: 1, KOEO_253E: 4, KOER_253E: 4,
     KOEO_ALT: 1, PIDMAP_TX: 1, PIDMAP: 2, PIDMAP_ALT: 3, PID_VALUES: 1, CLEAR_A1: 1,
     CLEAR_F4: 1, DMRMAP_TX: 1, DMRMAP: 3, DMR_VALUES: 3, PID_DMR_BOTH: 3, CHANGE_BAUD: 1,
     STOP_PID_FLOW: 1, MEMORY_READ: 3, MEM_OFF0: 2, MEM_SINGLE: 3, MEM_PARITY: 4, GO_OFFLINE: 1,
-    OUTPUT_SWITCH_TEST: 1, CYLINDER_BALANCE_TEST: 1,
+    OUTPUT_SWITCH_TEST: 1, CYLINDER_BALANCE_TEST: 1, PIDMAP_23: 2, DMR_REG: 2, DMR_RAM0: 2, DMR_RAM1: 2, LHBH1_46: 1, LHBH1_43: 1, LHBH1_45: 1,
   };
   assert.deepEqual(Object.fromEntries(catalogue.map(item => [item.id, item.evidenceNumericLevel])), expectedLevels);
   const clearDtc = catalogue.find(item => item.id === "CLEAR_DTC");
@@ -145,6 +146,13 @@ test("evidence classification defines all five canonical levels and catalogue me
     assert.equal(item.evidenceLevel, evidenceLevelName(item.evidenceNumericLevel), item.id);
   }
   assert.deepEqual([...new Set(catalogue.map(item => item.evidenceNumericLevel))].sort(), [1, 2, 3, 4]);
+});
+
+test("factory procedure catalogue contains only actual factory procedures", () => {
+  assert.deepEqual(Object.keys(FACTORY_PROCEDURES).sort(), ["CYLINDER_BALANCE_TEST", "OUTPUT_SWITCH_TEST"]);
+  for (const command of ["PIDMAP_23", "DMR_REG", "DMR_RAM0", "DMR_RAM1", "REF_46_SENSOR_SUBSTITUTION", "REF_43_KAM_DOWNLOAD", "REF_45_BACKGROUND_VECTOR"]) {
+    assert.equal(Object.hasOwn(FACTORY_PROCEDURES, command), false, `${command} is catalogue material, not a factory procedure`);
+  }
 });
 
 
@@ -174,8 +182,9 @@ test("DCL catalogue variants expose fixed command words and their sendability", 
 });
 
 test("protocol framing reference separates envelope control words from executable catalogue", () => {
-  assert.equal(Object.keys(EXPERIMENT_CATALOGUE).length, 26);
-  assert.equal(Object.values(EXPERIMENT_CATALOGUE).every(entry => entry.sendable), true);
+  assert.equal(Object.keys(EXPERIMENT_CATALOGUE).length, 33);
+  assert.equal(Object.values(EXPERIMENT_CATALOGUE).filter(entry => entry.sendable).length, 30);
+  assert.equal(Object.values(EXPERIMENT_CATALOGUE).filter(entry => !entry.sendable).length, 3);
   assert.equal(PROTOCOL_FRAMING_REFERENCE.length, 3);
   assert.deepEqual(PROTOCOL_FRAMING_REFERENCE.map(entry => entry.word), ["01B0", "FF5F", "00A0"]);
   assert.deepEqual(PROTOCOL_FRAMING_REFERENCE.map(entry => entry.role), ["ENVELOPE_START", "IDLE_SYNC", "ENVELOPE_END"]);
@@ -264,10 +273,14 @@ test("PID map transmit is the firmware one-shot and capture watchdogs match firm
     CLR: 4000, CLEAR_A1: 4000, CLEAR_F4: 4000,
     MEM: 10000, MEM_OFF0: 10000, MEM_SINGLE: 10000, MEM_PARITY: 10000,
     OFF: 8000, PIDMAP_TX: 5000, PID_VALUES: 10000, ECU_STATUS: 10000,
-    PIDMAP: 10000, DMRMAP_TX: 10000, CHANGE_BAUD: 10000, STOP_PID_FLOW: 10000,
+    PIDMAP: 10000, PIDMAP_23: 10000, DMRMAP_TX: 10000, DMR_REG: 10000, DMR_RAM0: 10000, DMR_RAM1: 10000,
+    LISTEN_9600: 10000, OBSERVE: 10000, CHANGE_BAUD: 10000, STOP_PID_FLOW: 10000,
   };
   for (const [key, captureMs] of Object.entries(expectTimeout)) {
     assert.equal(VARIANTS[key].timeoutMs, captureMs + margin, key);
+  }
+  for (const key of ["PIDMAP_23", "DMR_REG", "DMR_RAM0", "DMR_RAM1", "LISTEN_9600", "OBSERVE"]) {
+    assert.equal(VARIANTS[key].expectMs, 10000, `${key} expectMs`);
   }
   const textFault = parseLine("FAULT reason=CART_INIT");
   assert.equal(textFault.reason, 5);

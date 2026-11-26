@@ -65,6 +65,7 @@
         <img src="icons/escort-profile.svg" class="vehicle-art" alt="">
       </section>
       <p id="live-banner" class="banner" hidden></p>
+      <section id="ecu-status-live" class="recording-panel ecu-status-strip" aria-label="ECU Status (IW1) Live"><h3>ECU Status (IW1)</h3><p class="help">No IW1 status blocks observed in this capture.</p></section>
       <section class="live-controls" aria-label="Start live diagnostics">
         <div class="capture-heading"><h2>Live diagnostics</h2><span class="subtle-tag"><span class="local-dot"></span> Local recording</span></div>
         <label class="stack dataset-native" for="live-set">Data set<select id="live-set">
@@ -152,6 +153,7 @@
       <div id="codes-link-warning" class="banner warning-banner" hidden>Bridge disconnected — tap <strong>Connect</strong> in the top header to enable fault tests.</div>
       <p id="codes-banner" class="banner" hidden></p>
       <section class="action-panel fault-read-panel"><h3>Stored trouble codes</h3>
+      <section id="ecu-status-diagnostics" class="recording-panel ecu-status-strip" aria-label="ECU Status (IW1) Diagnostics"><h3>ECU Status (IW1)</h3><p class="help">No IW1 status blocks observed in this capture.</p></section>
       <label class="stack" for="stored-code-mode">Stored-code request (read only)
         <select id="stored-code-mode" aria-describedby="stored-code-mode-help">
           <option value="0E">0E request · expected response mode 26H</option>
@@ -167,6 +169,7 @@
       </div></section>
       <details class="history-panel"><summary>KOER preparation and operator journal</summary>
         <p>Do not start an engine-running test with raw-petrol odor or unstable idle. Use a qualified technician and a validated vehicle procedure, outdoors, stationary, in neutral, parking brake applied. No accelerator, steering or brake action is requested by the timer or result codes. Stop remains available at the top of the app.</p>
+        <ul class="koer-readiness" aria-label="KOER pre-test readiness"><li><label><input type="checkbox"> Warm engine</label></li><li><label><input type="checkbox"> Parking brake applied</label></li><li><label><input type="checkbox"> Transmission in neutral</label></li><li><label><input type="checkbox"> A/C off</label></li><li><label><input type="checkbox"> Ventilated area</label></li></ul>
         <p>Optional markers below record actions already reported by the operator. They do not instruct an action or prove ECU acceptance.</p>
         <button type="button" data-operator-marker="external-cue">Record externally observed cue</button>
         <button type="button" data-operator-marker="throttle-reported">Record reported throttle action</button>
@@ -234,6 +237,7 @@
             <div class="connection-device-info">
               <span id="settings-device-name" class="device-name">SME105 BLE Bridge</span>
               <span id="settings-fw-version" class="device-firmware">Firmware: Not connected</span>
+              <span id="settings-fw-profile" class="device-firmware">Bridge profile: Unknown</span>
             </div>
           </div>
           <label class="stack transport-setting" for="transport-select">Transport
@@ -288,6 +292,10 @@
             <pre id="status-raw" class="mono"></pre>
           </details>
         </div>
+        <section class="settings-card" aria-label="Bridge Controls"><h3>Bridge Controls</h3>
+          <button id="reset-idle-btn" type="button" disabled>Clear Read Latch</button>
+          <p id="reset-idle-help" class="help">Available only for a rearmable latch in safe IDLE. Fault 19 and latched pad, DE, phase, or overflow faults require Reboot.</p>
+        </section>
       </section>
 
       <!-- 2. Vehicle Group -->
@@ -339,7 +347,7 @@
           <section class="product-about"><img class="about-product-icon" src="icons/icon.svg" alt=""><div><h3>EscortScope</h3><p class="help">Ford Escort SME-105 / EEC-IV diagnostics</p></div></section>
           <div class="about-owner"><img class="owner-logo logo-light" src="brand/logos/basita-ar-light.svg" alt="بسيطة" lang="ar"><img class="owner-logo logo-dark" src="brand/logos/basita-ar-dark.svg" alt="بسيطة" lang="ar"><div><strong>Developed by Basita</strong><p class="help">Independent Ford Escort SME-105 / EEC-IV diagnostic research. Not affiliated with Ford.</p></div></div>
           <details class="settings-subdetail"><summary>Basita motion &amp; sound</summary><p class="help">The official loading motion appears only while a connection is pending. Sound is silent by default. Preview the original sonic identity here.</p><div class="sound-preview"><button id="preview-brand-sound" type="button">Play signature</button><audio id="brand-sound" preload="none" src="brand/audio/basita-resolution-micro.mp3"></audio><span id="brand-sound-status" role="status" class="help"></span></div></details>
-          <p class="about-version-line"><span data-str="aboutVersion"></span> <strong id="about-version">2.2.2</strong></p>
+          <p class="about-version-line"><span data-str="aboutVersion"></span> <strong id="about-version">2.3.0</strong></p>
           <details class="settings-subdetail">
             <summary>Demo Mode Simulation</summary>
             <label class="check"><input id="demo-toggle" type="checkbox"> <span data-str="demoOn"></span></label>
@@ -505,11 +513,32 @@
           <section id="lab-sec-procedures" class="lab-section dcl-workflow-content" aria-labelledby="factory-procedure-title">
             <div class="recording-panel dcl-procedure-panel">
               <h4 id="factory-procedure-title">Factory Service Procedures</h4>
+              <section class="recording-panel passive-monitor-panel" aria-label="Passive Bus Monitor">
+                <h4>Passive Bus Monitor</h4>
+                <p class="help">LISTEN_9600 records receive-only data and sends zero vehicle TX. OBSERVE is vehicle-active; firmware checks the per-boot TX2_BENCH and once-per-boot observe latch.</p>
+                <button id="listen-9600" type="button">Passive 9600 Listen — Zero TX</button>
+                <button id="observe-2400" type="button">2400-Baud Bus Observe</button>
+                <p id="passive-monitor-status" class="banner" role="status">No passive capture running.</p>
+              </section>
               <p class="help">Guided KOEO and KOER factory diagnostic sessions with raw DCL logging. The app does not claim verified actuator cycling, fuel cutoff or cylinder identification on SME-105 without actual ECU evidence.</p>
               <div class="dcl-procedure-actions">
                 <button type="button" data-run-procedure="OUTPUT_SWITCH_TEST">Run Output Switch Test</button>
                 <button type="button" data-run-procedure="CYLINDER_BALANCE_TEST">Run Cylinder Balance Test</button>
               </div>
+              <section class="recording-panel output-state-check" aria-label="Output State Check operator procedure">
+                <h4>Output State Check · Operator procedure after completed KOEO 253E</h4>
+                <p class="help">Vehicle stationary, engine OFF, ignition ON. Cooling fan may energize unexpectedly. SPX 9640 reference states fuel injectors are not energized. Checklist only; no additional DCL opcode is sent.</p>
+                <p id="output-koeo-bit14" class="banner" role="status">KOEO Bit 14 completion not observed.</p>
+                <ol id="output-state-steps">
+                  <li><label><input type="checkbox" data-output-step="key"> Key ON, engine OFF confirmed</label></li>
+                  <li><label><input type="checkbox" data-output-step="koeo"> Run KOEO 253E</label></li>
+                  <li><label><input type="checkbox" data-output-step="bit14"> Wait for Bit 14</label></li>
+                  <li><label><input type="checkbox" data-output-step="throttle"> Fully depress and release throttle to toggle relays / solenoids</label></li>
+                  <li><label><input type="checkbox" data-output-step="observe"> Log observed relay / fan / IAC click</label></li>
+                </ol>
+                <label class="stack">Operator observation<input id="output-observation" type="text" placeholder="What was heard or observed?"></label>
+                <p id="output-state-log" class="help" role="status">No output-state observations logged.</p>
+              </section>
               <p id="factory-procedure-status" class="banner" role="status">No factory procedure is running.</p>
               <ol id="factory-procedure-steps" class="help"></ol>
               <div class="recording-export-actions">
@@ -593,6 +622,8 @@
           <span id="inspector-stats" class="help" role="status"></span>
           <div id="inspector-self-test-box" class="banner" hidden></div>
           <div id="inspector-mem-cycles-box" class="banner" hidden></div>
+          <section id="ecu-status-review" class="recording-panel ecu-status-strip" aria-label="ECU Status (IW1) Review"><h3>ECU Status (IW1)</h3><p class="help">Select and inspect a recording to decode IW1 status.</p></section>
+          <section id="inspector-dmr-data" class="recording-panel" aria-label="DMR / Memory and PID Map Inspector" hidden></section>
           <div id="inspector-cards-container"></div>
         </section>
         <section id="comparison-section-area" class="recording-panel" aria-label="Recording comparison" hidden>
@@ -682,6 +713,6 @@
     <button id="ignition-review" type="button" hidden>Ignition confirmation pending · Review</button>
   </div>
   <script src="vendor/jszip.min.js"></script>
-  <script type="module" src="js/app.js?v=32" onerror="document.getElementById('startup-status').textContent='Could not load the application.';document.getElementById('startup-retry').hidden=false"></script>
+  <script type="module" src="js/app.js?v=33" onerror="document.getElementById('startup-status').textContent='Could not load the application.';document.getElementById('startup-retry').hidden=false"></script>
 </body>
 </html>

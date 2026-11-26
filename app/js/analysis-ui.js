@@ -3,6 +3,8 @@ import { listRecordings, getRecordingNotes, saveRecordingNotes, attachRecordingA
 import { parseRawTranscript, analyzeMemCycles, classifyCycles, decodeSelfTestMarkers, filterFrames, renderFrameInspectorCards } from "./frame-inspector.js";
 import { compareCaptures, compareReferencePair, exportComparisonJson, exportComparisonCsv } from "./capture-comparison.js";
 import { saveOrShare } from "./exports.js";
+import { decodeDmrBlocks, decodePidMapBlocks } from "./dmr-decoder.js";
+import { groupStatusBlocks, formatEcuStatusPanel } from "./cart-status.js";
 
 export { classifyCycles } from "./frame-inspector.js";
 
@@ -253,13 +255,56 @@ export function initAnalysisUI({
     if (recording) recording.analysis = updated;
   }
 
-  function renderInspector(parsed, mem, selfTest, memCapture = false) {
+  function renderInspector(parsed, mem, selfTest, memCapture = false, variant = "") {
     if (disposed || !document) return;
     const frames = parsed.frames;
     const filter = valueOf("inspector-filter") || "ALL";
     const filtered = filterFrames(frames, filter);
     const cards = el("inspector-cards-container");
     if (cards) renderFrameInspectorCards(filtered, cards);
+    const dataBox = el("inspector-dmr-data");
+    const statusBox = el("ecu-status-review");
+    if (statusBox) {
+      const statusMarkup = formatEcuStatusPanel(frames);
+      statusBox.innerHTML = statusMarkup || '<h3>ECU Status (IW1)</h3><p class="help">No decodable IW1 status words observed.</p>';
+    }
+    if (dataBox) {
+      dataBox.replaceChildren();
+      const blocks = groupStatusBlocks(frames);
+      const dmr = decodeDmrBlocks({ blocks }, variant);
+      const pidMap = decodePidMapBlocks({ blocks });
+      if (dmr.values.length) {
+        const title = textNode(document, "p", "Observed raw unscaled bytes — no inferred sensor names");
+        title.className = "help";
+        dataBox.append(title);
+        const changedLabel = document.createElement("label");
+        changedLabel.className = "check";
+        const changedOnly = document.createElement("input"); changedOnly.type = "checkbox"; changedOnly.id = "inspector-changed-only";
+        changedLabel.append(changedOnly, document.createTextNode(" Changed only"));
+        dataBox.append(changedLabel);
+        const table = document.createElement("table"); table.className = "dcl-matrix-table";
+        const head = document.createElement("thead"); head.innerHTML = "<tr><th>Address</th><th>Offset</th><th>Hex</th><th>Dec</th><th>Bin</th><th>Min–Max</th><th>Samples</th><th>Changed</th></tr>";
+        const body = document.createElement("tbody");
+        const rows = dmr.values.map(value => {
+          const row = document.createElement("tr"); row.dataset.changed = String(value.changed);
+          const address = Number.isInteger(value.address) ? `0x${value.address.toString(16).toUpperCase().padStart(4, "0")}` : String(value.address);
+          const cells = [address, value.offset == null ? "—" : `0x${value.offset.toString(16).toUpperCase().padStart(2, "0")}`, value.hex ?? "—", value.dec ?? "—", value.bin ?? "—", value.min == null ? "—" : `${value.min}–${value.max}`, value.samples, value.changed ? "Changed" : "Stable"];
+          cells.forEach(cell => { const td = document.createElement("td"); td.textContent = String(cell); row.append(td); });
+          body.append(row); return row;
+        });
+        table.append(head, body); dataBox.append(table);
+        changedOnly.addEventListener("change", () => rows.forEach(row => { row.hidden = changedOnly.checked && row.dataset.changed !== "true"; }));
+      }
+      if (pidMap.pids.length) {
+        dataBox.append(textNode(document, "h4", "PID Map Discovery"));
+        const table = document.createElement("table"); table.className = "dcl-matrix-table";
+        table.innerHTML = "<thead><tr><th>PID byte</th><th>Discovery status</th></tr></thead>";
+        const body = document.createElement("tbody");
+        pidMap.pids.forEach(item => { const tr=document.createElement("tr"); const a=document.createElement("td"); a.textContent=`0x${item.hex}`; const b=document.createElement("td"); b.textContent=item.status === "known_in_live" ? "In Live" : item.status === "known_in_dictionary_only" ? "In Dictionary" : "New / Undiscovered"; tr.append(a,b); body.append(tr); });
+        table.append(body); dataBox.append(textNode(document, "p", "Observed raw unscaled bytes — no inferred sensor names"), table);
+      }
+      dataBox.hidden = !dmr.values.length && !pidMap.pids.length;
+    }
     setText("inspector-stats", `${parsed.stats.frameCount} frame(s) · ${parsed.stats.wordCount} word(s) · ${parsed.stats.rxByteCount} raw byte(s) · ${parsed.stats.parityFailureCount} parity failure(s) · showing ${filtered.length} for ${filter}`);
 
     const hypotheses = [...new Set(selfTest.hypotheses || [])];
@@ -321,8 +366,8 @@ export function initAnalysisUI({
         const metrics = classifyCycles(mem.cycles);
         const memCapture = isMemCapture(recording, parsed);
         const selfTest = decodeSelfTestMarkers(parsed.frames, recording?.variant);
-        inspectedFrames = { parsed, mem, selfTest, memCapture };
-        renderInspector(parsed, mem, selfTest, memCapture);
+        inspectedFrames = { parsed, mem, selfTest, memCapture, variant: recording?.variant || "" };
+        renderInspector(parsed, mem, selfTest, memCapture, recording?.variant || "");
         setHidden("inspector-output-area", false);
         const frameCycles = {
           cycleCount: mem.cycleCount,
@@ -477,7 +522,7 @@ export function initAnalysisUI({
   listen("btn-save-notes", "click", () => { void saveNotes(); });
   listen("btn-inspect-frames", "click", () => { void inspectFrames(); });
   listen("inspector-filter", "change", () => {
-    if (inspectedFrames) renderInspector(inspectedFrames.parsed, inspectedFrames.mem, inspectedFrames.selfTest, inspectedFrames.memCapture);
+    if (inspectedFrames) renderInspector(inspectedFrames.parsed, inspectedFrames.mem, inspectedFrames.selfTest, inspectedFrames.memCapture, inspectedFrames.variant || "");
   });
   listen("btn-toggle-comparison", "click", () => {
     const area = el("comparison-section-area");

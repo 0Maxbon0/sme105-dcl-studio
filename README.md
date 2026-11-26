@@ -43,7 +43,7 @@ EscortScope, developed by Basita, is an effort to build a transparent chain from
 
 ## Current engineering status
 
-**Current source (26 November 2026):** Android **v2.2.2** (build **32**) and ESP32 firmware **v31**. This source fixes the PID-map lab button so it arms the firmware one-shot `READ_PIDMAP_TX` (about 5 seconds) instead of a 3-hour LIVE session, aligns PID-value and capture watchdogs with the firmware limits, accepts `AUTH OK retained=1` lines, surfaces `DENIED` and a retained live session immediately, gives latched RX-silence fault 19 its own restart message, emits numeric fault codes with a `name=` token, gives `LISTEN_9600` its own non-live session id, and decodes LIVE3 PID lists. **Hardware flash and app install are pending.** Do not treat this source bump as a bench or vehicle acceptance.
+**Current source (26 November 2026):** Android **v2.3.0** (build **33**) and ESP32 firmware **v32**. This source adds fixed read-only PID-map and DMR window captures, raw-byte memory/PID-map inspection, incremental IW1 status and bit-14 reporting, passive bus monitoring, safe idle read-latch clearing, and guided KOER/output-state checklists. It preserves v30/v31 compatibility and the existing one-shot/read-only transport gates. **Hardware flash and app install are pending.** Do not treat this source bump as a bench or vehicle acceptance.
 
 **Last installed pair (historical, 26 November 2026):** Android **v2.2.1** (build **31**) and ESP32 firmware **v30**. EscortScope was installed in place on a Samsung Galaxy A52s; the original package identity and saved recordings were retained. The compact live dashboard exposes readings earlier and offers direct data-set selection. All application select lists now use the branded choice sheet; saved readings use grouped dates, search and Complete/Incomplete filters. Failed and empty captures remain in the engineering archive; completion may be annotated manually without changing the diagnostic verdict. The startup screen follows actual initialization and the original Basita Unravel credit loops silently every 7.63 seconds in both themes.
 
@@ -73,7 +73,7 @@ ESP32 SoftAP (10.77.13.1 / default SSID: SME105-DIRECT-2BF8)
     │ Wi-Fi and BLE are separate firmware profiles
     │ Heartbeat, 30 s retained-session grace, bounded RX replay
     ▼
-ESP32 EEC-IV DCL bridge firmware (PlatformIO, v31 source; flash pending)
+ESP32 EEC-IV DCL bridge firmware (PlatformIO, v32 source; flash pending)
     │ USB serial for trusted provisioning and bench diagnostics
     │ Explicit per-boot TX2_BENCH + ARM/READ gates
     ▼

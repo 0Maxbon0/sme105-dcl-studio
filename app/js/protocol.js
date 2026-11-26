@@ -1,6 +1,6 @@
 /** ASCII line protocol for the SME105 bridge. No DOM, no Bluetooth. */
 
-export const VERSION = "2.2.2";
+export const VERSION = "2.3.0";
 export const APP_VERSION = VERSION;
 
 export const NUS_SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
@@ -210,7 +210,7 @@ const EXPERIMENT_CATALOGUE_SOURCE = {
   F_READ_PIDMAP: Object.freeze({
     id: "PIDMAP", letter: "F", name: "Read PID map (005E literal)", commandWord: "005E",
     envelope: ["01B0", "FF5F", "005E", "00A0"],
-    description: "The published tables.h literal 005E has a parity mismatch: generic VPARITY for (0x00, ID E) yields 004E. In Nov 8 capture 24, 005E was transmitted and pad-witness verified, but the ECU stayed at 10.0 ms with no structural response. Retained for historical verification.",
+    description: "Observed non-acceptance: 005E was transmitted and pad-witness verified, but no structural response/mode acceptance was observed. Its first byte is corrupted; 235E is the parity-valid Mode 23 request. Retained for historical verification.",
     source: "doncreat0r/eeciv · tables.h", sourceUrl: "https://github.com/doncreat0r/eeciv/blob/master/tables.h",
     parityStatus: "UNRESOLVED_MISMATCH", evidenceNumericLevel: 2, evidenceLevel: evidenceLevelName(2),
     classification: "READ_ONLY", risk: "LOW", timeoutMs: 20000,
@@ -221,7 +221,7 @@ const EXPERIMENT_CATALOGUE_SOURCE = {
   F_PIDMAP_PARITY_HYPOTHESIS: Object.freeze({
     id: "PIDMAP_ALT", letter: "F", name: "PID map generic parity alternative", commandWord: "004E",
     envelope: ["01B0", "FF5F", "004E", "00A0"],
-    description: "Parity-derived alternative to 005E. Nov 8 capture 25 observed a structural response at about 42.5 ms for 16 frames, but no decoded PID map was returned.",
+    description: "Observed header-only response: 004E produced a 42.5 ms structural cadence for 16 frames, but no decoded PID map or sustained acceptance was observed.",
     source: "local parity derivation", sourceUrl: null,
     parityStatus: "GENERIC_MATCH", evidenceNumericLevel: 3, evidenceLevel: evidenceLevelName(3),
     classification: "READ_ONLY", risk: "MEDIUM", timeoutMs: 20000,
@@ -331,7 +331,7 @@ const EXPERIMENT_CATALOGUE_SOURCE = {
   MEM_READ: Object.freeze({
     id: "MEMORY_READ", letter: null, name: "Experimental reverse-engineering memory read candidate (42F3 / 22D3)", commandWord: "42F3 / 22D3",
     envelope: ["01B0", "FF5F", "42F3", "00A0"],
-    description: "Nov 8 capture 29: 42F3 / 22D3 changed cadence to 15.0 ms for one 16-frame cycle, then dropped. 22D3 carries parity byte D3, while generic VPARITY expects 93; continued transmission did not sustain the response.",
+    description: "Observed non-acceptance/header-only evidence: 42F3 / 22D3 changed cadence for one 16-frame cycle, then dropped; continued transmission did not sustain the response. 22D3 carries parity byte D3, while generic VPARITY expects 93. No memory semantics are inferred.",
     source: "local reverse-engineering candidate", sourceUrl: null,
     parityStatus: "UNRESOLVED_MISMATCH", evidenceNumericLevel: 3, evidenceLevel: evidenceLevelName(3),
     classification: "READ_ONLY", risk: "HIGH", timeoutMs: 10000,
@@ -364,7 +364,7 @@ const EXPERIMENT_CATALOGUE_SOURCE = {
   MEM_PARITY: Object.freeze({
     id: "MEM_PARITY", letter: null, name: "MEM generic VPARITY continuation", commandWord: "42F3 / 2293",
     envelope: ["01B0", "FF5F", "42F3", "00A0"],
-    description: "Nov 8 capture 32: parity-correct continuation 2293 sustained 15.0 ms timing for about 10 seconds (about 38 cycles, 635 frames). F14/F15 showed a structured changing sequence (19 → 14 → 0F → 0A → 05 → FF → FA → F5 → F0 …); its meaning remains unverified.",
+    description: "Nov 26 SME-105 capture: 2293 held mode 22H for 39 blocks and returned real changing bytes. The bytes remain raw and unscaled; their meaning is unverified.",
     source: "local VPARITY derivation", sourceUrl: null,
     parityStatus: "GENERIC_MATCH", evidenceNumericLevel: 4, evidenceLevel: evidenceLevelName(4),
     classification: "READ_ONLY", risk: "HIGH", timeoutMs: 13000,
@@ -383,6 +383,46 @@ const EXPERIMENT_CATALOGUE_SOURCE = {
     armCommand: "ARM_OFF", readCommand: "READ_OFF", variantKey: "OFF",
     sendable: true, blockedReason: null,
   }),
+  PIDMAP_23: Object.freeze({
+    id: "PIDMAP_23", letter: null, name: "Read PID map (23H)", commandWord: "235E",
+    envelope: ["01B0", "FF5F", "235E", "00A0"],
+    description: "LHBH1 ch.13 Mode 23H read per PID-map data. The earlier 005E literal has a corrupted first byte: 235E is the parity-valid request; SME-105 capture evidence is retained as raw bytes.",
+    source: "LHBH1 Diagnostic Command Tables, ch.13", sourceUrl: null,
+    parityStatus: "GENERIC_MATCH", evidenceNumericLevel: 2, evidenceLevel: evidenceLevelName(2),
+    classification: "READ_ONLY", risk: "LOW", timeoutMs: TIMEOUTS.DCL_PROBE, requiredEcuState: "ANY_POWERED",
+    repeats: false, requiresMapOrQualifier: false, armCommand: "ARM_PIDMAP_23", readCommand: "READ_PIDMAP_23",
+    variantKey: "PIDMAP_23", sendable: true, blockedReason: null,
+  }),
+  DMR_REG: Object.freeze({
+    id: "DMR_REG", letter: null, name: "Read DMR register window", commandWord: "42A6 / 22C6",
+    envelope: ["01B0", "FF5F", "42A6", "00A0"],
+    description: "Read-only 60-byte DMR window at 0x0010..0x004B using qualifier 00A0 and offsets 0x10..0x4B.",
+    source: "SME-105 firmware v32 fixed profile", sourceUrl: null, parityStatus: "GENERIC_MATCH",
+    evidenceNumericLevel: 2, evidenceLevel: evidenceLevelName(2), classification: "READ_ONLY", risk: "MEDIUM", timeoutMs: TIMEOUTS.MEM,
+    requiredEcuState: "KEY_ON_ENGINE_OFF", repeats: true, requiresMapOrQualifier: true,
+    armCommand: "ARM_DMR_REG", readCommand: "READ_DMR_REG", variantKey: "DMR_REG", sendable: true, blockedReason: null,
+  }),
+  DMR_RAM0: Object.freeze({
+    id: "DMR_RAM0", letter: null, name: "Read DMR RAM window 0", commandWord: "42A6 / 22C6",
+    envelope: ["01B0", "FF5F", "42A6", "00A0"],
+    description: "Read-only 60-byte DMR window at 0x0081..0x00BC using qualifier 0820 and offsets 0x01..0x3C.",
+    source: "SME-105 firmware v32 fixed profile", sourceUrl: null, parityStatus: "GENERIC_MATCH",
+    evidenceNumericLevel: 2, evidenceLevel: evidenceLevelName(2), classification: "READ_ONLY", risk: "MEDIUM", timeoutMs: TIMEOUTS.MEM,
+    requiredEcuState: "KEY_ON_ENGINE_OFF", repeats: true, requiresMapOrQualifier: true,
+    armCommand: "ARM_DMR_RAM0", readCommand: "READ_DMR_RAM0", variantKey: "DMR_RAM0", sendable: true, blockedReason: null,
+  }),
+  DMR_RAM1: Object.freeze({
+    id: "DMR_RAM1", letter: null, name: "Read DMR RAM window 1", commandWord: "42A6 / 22C6",
+    envelope: ["01B0", "FF5F", "42A6", "00A0"],
+    description: "Read-only 60-byte DMR window at 0x0101..0x013C using qualifier 10B0 and offsets 0x01..0x3C.",
+    source: "SME-105 firmware v32 fixed profile", sourceUrl: null, parityStatus: "GENERIC_MATCH",
+    evidenceNumericLevel: 2, evidenceLevel: evidenceLevelName(2), classification: "READ_ONLY", risk: "MEDIUM", timeoutMs: TIMEOUTS.MEM,
+    requiredEcuState: "KEY_ON_ENGINE_OFF", repeats: true, requiresMapOrQualifier: true,
+    armCommand: "ARM_DMR_RAM1", readCommand: "READ_DMR_RAM1", variantKey: "DMR_RAM1", sendable: true, blockedReason: null,
+  }),
+  REF_46_SENSOR_SUBSTITUTION: Object.freeze({ id: "LHBH1_46", letter: null, name: "46H A/D Sensor Substitution (reference only)", commandWord: "466E", envelope: null, description: "LHBH1 ch.13 reference. Blocked pending verified DMR/KAM readback; calibration tuning uses the J3 port.", source: "LHBH1 Diagnostic Command Tables, ch.13", sourceUrl: null, parityStatus: "NOT_APPLICABLE", evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "STATE_CHANGING", risk: "CRITICAL", timeoutMs: 0, requiredEcuState: "KEY_ON_ENGINE_OFF", repeats: false, requiresMapOrQualifier: true, armCommand: null, readCommand: null, variantKey: null, sendable: false, blockedReason: "Unverified state-modifying mode; requires verified DMR/KAM readback first. Calibration tuning uses the J3 port." }),
+  REF_43_KAM_DOWNLOAD: Object.freeze({ id: "LHBH1_43", letter: null, name: "43H Limited RAM/KAM Download (reference only)", commandWord: "433E", envelope: null, description: "LHBH1 ch.13 reference. Blocked pending verified DMR/KAM readback; calibration tuning uses the J3 port.", source: "LHBH1 Diagnostic Command Tables, ch.13", sourceUrl: null, parityStatus: "NOT_APPLICABLE", evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "STATE_CHANGING", risk: "CRITICAL", timeoutMs: 0, requiredEcuState: "KEY_ON_ENGINE_OFF", repeats: false, requiresMapOrQualifier: true, armCommand: null, readCommand: null, variantKey: null, sendable: false, blockedReason: "Unverified state-modifying mode; requires verified DMR/KAM readback first. Calibration tuning uses the J3 port." }),
+  REF_45_BACKGROUND_VECTOR: Object.freeze({ id: "LHBH1_45", letter: null, name: "45H Background Execution Vector (reference only)", commandWord: "45F4", envelope: null, description: "LHBH1 ch.13 reference. Blocked pending verified DMR/KAM readback; calibration tuning uses the J3 port.", source: "LHBH1 Diagnostic Command Tables, ch.13", sourceUrl: null, parityStatus: "NOT_APPLICABLE", evidenceNumericLevel: 1, evidenceLevel: evidenceLevelName(1), classification: "STATE_CHANGING", risk: "CRITICAL", timeoutMs: 0, requiredEcuState: "KEY_ON_ENGINE_OFF", repeats: false, requiresMapOrQualifier: true, armCommand: null, readCommand: null, variantKey: null, sendable: false, blockedReason: "Unverified state-modifying mode; requires verified DMR/KAM readback first. Calibration tuning uses the J3 port." }),
   OUTPUT_SWITCH_TEST: Object.freeze({
     id: "OUTPUT_SWITCH_TEST", letter: null, name: "Output Switch Test", commandWord: "procedure", envelope: null,
     description: "Level 1 guided KOEO relay/solenoid output procedure from the factory service manual; not a raw DCL opcode and not tested in the November 8 vehicle captures.",
@@ -411,6 +451,7 @@ const EXPANDED_FIRMWARE_CANDIDATES = new Set([
 ]);
 
 function minimumFirmwareFor(candidate) {
+  if (["PIDMAP_23", "DMR_REG", "DMR_RAM0", "DMR_RAM1"].includes(candidate.id)) return 32;
   if (candidate.id === "MEM_OFF0") return 28;
   if (BASELINE_FIRMWARE_CANDIDATES.has(candidate.id)) return 21;
   if (DISCOVERY_FIRMWARE_CANDIDATES.has(candidate.id)) return 24;
@@ -599,6 +640,12 @@ export const VARIANTS = {
   MEM_OFF0: { command: "MEM_OFF0", kind: "memory", label: "MEM offset zero", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
   MEM_SINGLE: { command: "MEM_SINGLE", kind: "memory", label: "MEM single block", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
   MEM_PARITY: { command: "MEM_PARITY", kind: "memory", label: "MEM VPARITY", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
+  PIDMAP_23: { command: "PIDMAP_23", kind: "probe", label: "PID map · 23 5E", timeoutMs: TIMEOUTS.DCL_PROBE, expectMs: 10000 },
+  DMR_REG: { command: "DMR_REG", kind: "memory", label: "DMR registers", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
+  DMR_RAM0: { command: "DMR_RAM0", kind: "memory", label: "DMR RAM 0", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
+  DMR_RAM1: { command: "DMR_RAM1", kind: "memory", label: "DMR RAM 1", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
+  LISTEN_9600: { command: "LISTEN_9600", kind: "passive", label: "Passive 9600 listen", timeoutMs: TIMEOUTS.DCL_PROBE, expectMs: 10000 },
+  OBSERVE: { command: "OBSERVE", kind: "passive", label: "2400-baud observe", timeoutMs: TIMEOUTS.DCL_PROBE, expectMs: 10000 },
   OFF: { command: "OFF", kind: "offline", label: "OFF", timeoutMs: TIMEOUTS.OFF, expectMs: 15000 },
   ECU_STATUS: { command: "ECU_STATUS", kind: "probe", label: "ECU status · 03 81", timeoutMs: TIMEOUTS.DCL_PROBE, expectMs: TIMEOUTS.DCL_PROBE },
   PIDMAP: { command: "PIDMAP", kind: "probe", label: "PID map · 00 5E", timeoutMs: TIMEOUTS.DCL_PROBE, expectMs: TIMEOUTS.DCL_PROBE },

@@ -11,6 +11,23 @@ function rx(t, byte) {
   return `RX t_us=${t >>> 0} byte=${byte.toString(16).padStart(2, "0").toUpperCase()}`;
 }
 
+function mappedTranscript(mode, values) {
+  const lines = [];
+  let time = 1000;
+  for (const sample of values) {
+    for (let frameId = 0; frameId < 16; frameId += 1) {
+      const headerParity = dclVParityByte(frameId, frameId);
+      lines.push(rx(time, 0), rx(time + 1040, 0), rx(time + 2500, frameId), rx(time + 3540, headerParity));
+      const iw1 = frameId === 4 ? mode : 0;
+      lines.push(rx(time + 6000, iw1), rx(time + 7040, dclVParityByte(iw1, frameId)));
+      const mapped = frameId === 1 ? sample : 0;
+      lines.push(rx(time + 9500, mapped), rx(time + 10540, dclVParityByte(mapped, frameId)));
+      time += 42500;
+    }
+  }
+  return lines.join("\n");
+}
+
 function recordingTranscript({ counterOffset = 0, selfTest = false, framePeriodMs = 42, frameSpacingUs = 42500, counterValues = [0x10, 0x20, 0x30] } = {}) {
   const frameCount = counterValues.length * 16;
   const spacingAt = index => Array.isArray(frameSpacingUs)
@@ -424,4 +441,45 @@ test("settled waits for stale note loads and only the latest selection updates t
     ui.dispose();
     dom.restore();
   }
+});
+
+test("recording review renders changed DMR bytes and PID map discovery with raw evidence labels", async () => {
+  const dom = setupDom();
+  try {
+    const store = mockStore();
+    store.recordings.splice(0, store.recordings.length,
+      { id: "dmr-review", variant: "DMR_REG", started: 3000, notes: {} },
+      { id: "pidmap-review", variant: "PIDMAP_23", started: 4000, notes: {} },
+    );
+    store.raw.set("dmr-review", mappedTranscript(0x22, [0x12, 0x34]));
+    store.raw.set("pidmap-review", mappedTranscript(0x23, [0x01]));
+    const ui = initWithStore(dom.document, store);
+    await ui.ready;
+    const select = dom.document.getElementById("analysis-recording-select");
+    select.value = "dmr-review";
+    select.dispatchEvent(new dom.dom.window.Event("change"));
+    await ui.settled();
+    dom.document.getElementById("btn-inspect-frames").click();
+    await ui.settled();
+    const dmrBox = dom.document.getElementById("inspector-dmr-data");
+    assert.equal(dmrBox.hidden, false);
+    assert.match(dmrBox.textContent, /Observed raw unscaled bytes — no inferred sensor names/);
+    assert.equal(dmrBox.querySelectorAll("tbody tr").length > 0, true);
+    const changed = dmrBox.querySelector("#inspector-changed-only");
+    assert.ok(changed);
+    changed.checked = true;
+    changed.dispatchEvent(new dom.dom.window.Event("change"));
+    assert.equal([...dmrBox.querySelectorAll("tbody tr")].some(row => !row.hidden && row.dataset.changed !== "true"), false);
+
+    select.value = "pidmap-review";
+    select.dispatchEvent(new dom.dom.window.Event("change"));
+    await ui.settled();
+    dom.document.getElementById("btn-inspect-frames").click();
+    await ui.settled();
+    const pidBox = dom.document.getElementById("inspector-dmr-data");
+    assert.match(pidBox.textContent, /PID Map Discovery/);
+    assert.match(pidBox.textContent, /0x01/);
+    assert.match(pidBox.textContent, /In Live/);
+    ui.dispose();
+  } finally { dom.restore(); }
 });

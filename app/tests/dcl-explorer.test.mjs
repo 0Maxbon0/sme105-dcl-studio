@@ -33,6 +33,9 @@ const expected = {
   GO_OFFLINE: ["80CE / 7F20", "SEQUENCE_DEPENDENT"],
   OUTPUT_SWITCH_TEST: ["procedure", "FACTORY_PROCEDURE"],
   CYLINDER_BALANCE_TEST: ["procedure", "FACTORY_PROCEDURE"],
+  PIDMAP_23: ["235E", "READ_ONLY"], DMR_REG: ["42A6 / 22C6", "READ_ONLY"],
+  DMR_RAM0: ["42A6 / 22C6", "READ_ONLY"], DMR_RAM1: ["42A6 / 22C6", "READ_ONLY"],
+  LHBH1_46: ["466E", "STATE_CHANGING"], LHBH1_43: ["433E", "STATE_CHANGING"], LHBH1_45: ["45F4", "STATE_CHANGING"],
 };
 
 test("the command catalogue is complete and each operation variant matches its fixed firmware words", () => {
@@ -81,7 +84,7 @@ test("catalogue search and category/firmware filters match names and hexadecimal
   assert.ok(filterDclCatalogue({ category: "SELF_TEST" }).every(item => item.classification === "SELF_TEST"));
   assert.ok(filterDclCatalogue({ category: "FACTORY_PROCEDURE" }).every(item => item.classification === "FACTORY_PROCEDURE"));
   assert.ok(filterDclCatalogue({ firmwareStatus: "SUPPORTED", firmwareVersion: "27" }).every(item => item.sendable));
-  assert.deepEqual(filterDclCatalogue({ firmwareStatus: "DEFERRED", firmwareVersion: "27" }).map(item => item.id), ["MEM_OFF0"]);
+  assert.deepEqual(filterDclCatalogue({ firmwareStatus: "DEFERRED", firmwareVersion: "27" }).map(item => item.id), ["MEM_OFF0", "PIDMAP_23", "DMR_REG", "DMR_RAM0", "DMR_RAM1"]);
   assert.equal(filterDclCatalogue({ firmwareStatus: "DEFERRED", firmwareVersion: "27" })[0].requiredFirmwareVersion, 28);
   assert.ok(filterDclCatalogue({ firmwareStatus: "DEFERRED", firmwareVersion: "24" }).every(item => item.requiredFirmwareVersion > 24));
   assert.equal(filterDclCatalogue({ category: "CONFIG_CHANGE" }).some(item => item.id === "CHANGE_BAUD"), true);
