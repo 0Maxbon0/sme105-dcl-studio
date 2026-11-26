@@ -1,8 +1,8 @@
 # EscortScope — product identity and release
 
-**26 November 2026 · current source Android v2.3.0 (build 33) · ESP32 firmware v32**
+**26 November 2026 · verified bench install Android v2.3.0 (build 33) · ESP32 firmware v32 (`esp32dev_ble`)**
 
-Hardware flash and app install of v2.3.0 / build 33 and firmware v32 are pending. Android v2.2.1 (build 31) and firmware v30 remain the last installed pair and are historical.
+Firmware v32 (`esp32dev_ble`) and EscortScope 2.3.0 (build 33) were bench-flashed and installed in place on 26 November 2026 (DCL wires disconnected), with full Phone + ESP32 BLE E2E verified and saved IndexedDB recordings retained. Vehicle ECU response on the car for the new v32 profiles remains unverified until vehicle testing. Android v2.2.1 (build 31) and firmware v30 remain historical.
 
 EscortScope is an independent Ford Escort SME-105 / EEC-IV diagnostic research product made by Basita (بسيطة). Product-specific steel blue, a gauge icon and automotive layouts distinguish it from the company brand; original Basita typography, semantic colors, motion and sonic identity provide a consistent endorsement. The company identity is not replaced by the product and neither identity implies Ford affiliation.
 
@@ -45,6 +45,6 @@ Source fixes the one-shot PID-map command, capture watchdogs, retained-session p
 The ordinary offline readings library includes finished captures with saved PID samples and excludes explicitly failed, blocked, simulated and empty captures. Original engineering archives remain intact. Legacy captures missing sample counts are checked against the original CSV using the existing read-only index. Complete/Incomplete labels and filters describe review completion; an operator can mark an incomplete recording complete and undo that mark. The annotation is persisted separately from the original verdict, raw transcript and CSV, and does not authenticate the diagnosis. Android build 31 installed in place; actual phone validation retained all 135 captures, exposed 32 reviewable recordings (15 complete, 17 incomplete), and verified mark/undo with the original verdict unchanged. JavaScript: 326 passed, 3 skipped, no failures. No firmware change or vehicle test.
 
 
-## v2.3.0 — firmware v32 inspector and passive monitor (source only)
+## v2.3.0 — firmware v32 inspector and passive monitor (bench-verified install)
 
-Android source is version 2.3.0 / build 33 with firmware v32 source. This release adds gated 235E PID-map discovery and three bounded DMR windows, live IW1 status display, raw-byte DMR/PID-map inspection, zero-TX LISTEN_9600 and firmware-gated OBSERVE controls, conditional RESET_IDLE, and KOER Bit 14 / operator checklist improvements. Firmware v30/v31 compatibility remains. Source validation does not imply app installation, flashing, or vehicle ECU verification.
+Android v2.3.0 / build 33 (in-place install over v2.2.2) and firmware v32 (`esp32dev_ble`) are bench-verified on 26 November 2026. This release adds gated 235E PID-map discovery and three bounded DMR windows, live IW1 status display, raw-byte DMR/PID-map inspection, zero-TX LISTEN_9600 and firmware-gated OBSERVE controls, conditional RESET_IDLE, and KOER Bit 14 / operator checklist improvements. Firmware v30/v31 compatibility remains. Isolated bench E2E verified BLE identity (`fw=32`, `profile=BLE`, `ble_auth=1`), `TX2_BENCH`, zero-TX `LISTEN_9600`, 2x Bluetooth off/on cycles, `REBOOT`, and retained IndexedDB recordings (`Console error count: 0`). Vehicle ECU response on the car for the new v32 profiles remains unverified until vehicle testing.

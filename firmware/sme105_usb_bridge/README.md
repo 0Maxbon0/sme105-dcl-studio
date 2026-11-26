@@ -1,8 +1,8 @@
 # SME-105 Ford DCL: one-image interactive USB + Wi-Fi bridge (engineering candidate)
 
-> **26 November 2026 — current source:** Android app v2.3.0 / build 33 and firmware v32.
+> **26 November 2026 — current installed pair:** Android app v2.3.0 / build 33 and firmware v32 (`esp32dev_ble`).
 >
-> **26 November 2026 — v32 source:** Adds fixed read-only PID-map mode 23 and three bounded DMR window maps. STATUS now includes unique `profile=` and `ble_auth=` fields; BLE `AUTH BLE` is idempotent. `LISTEN_9600` remains variant 30 and the existing 0..30 IDs are unchanged. **This image has not been flashed.** The v30 note below is the last physically verified build.
+> **26 November 2026 — v32 (bench-flashed BLE image):** Adds fixed read-only PID-map mode 23 (`235E`) and three bounded DMR window maps. STATUS now includes unique `profile=` and `ble_auth=` fields; BLE `AUTH BLE` is idempotent. `LISTEN_9600` remains variant 30 and the existing 0..30 IDs are unchanged. **Verified on 26 November 2026 on an isolated bench (DCL wires disconnected):** flashed `esp32dev_ble`, verified USB `fw=32 profile=BLE ble_auth=0 DE=LOW` and `BLE_STATUS enabled=1`, and completed Phone + ESP32 v32 BLE E2E with EscortScope 2.3.0 (build 33) including `TX2_BENCH` pass, zero-TX `LISTEN_9600` capture completion, 2x Bluetooth adapter off/on cycles, and `REBOOT` recovery. **Vehicle ECU response on the car for the new v32 profiles remains unverified until vehicle testing.**
 
 
 > **25 November 2026 — v30 (historical, last flashed BLE image):** BLE output queue capacity increased to 8 KiB with a 6 KiB bounded TX2 bench report reservation; Wi-Fi retains its existing 16 KiB queue. BLE allocation occurs once at startup and fails closed. Both profiles compiled; the BLE image was flashed to the physical bridge, verified and exercised from Android on an isolated bench. TX2 passed and initial DCL transmission occurred, but no vehicle ECU response was tested. The following v29 deployment note is historical.
