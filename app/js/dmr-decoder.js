@@ -1,8 +1,17 @@
-/** Offline DMR/PID-map value decoder over already reconstructed CART blocks. */
+/** Offline DMR/PID-map/PID-scan value decoder over already reconstructed CART blocks. */
 import { decodeStatusBlock, parityOk } from "./cart-status.js";
 import { ALL_LIVE_PIDS, PIDS } from "./pids.js";
 
-const PROFILES = new Set(["MEM_PARITY", "MEM", "MEM_OFF0", "DMR", "DMR_REG", "DMR_RAM0", "DMR_RAM1", "DMRMAP", "BOTH"]);
+const PROFILES = new Set([
+  "MEM_PARITY", "MEM", "MEM_OFF0", "DMR", "DMR_REG", "DMR_RAM0", "DMR_RAM1", "DMR_RAM2", "DMR_RAM3", "DMRMAP", "BOTH",
+]);
+const PID_SCAN_BASES = Object.freeze({
+  PID_SCAN_1: 0x01,
+  PID_SCAN_2: 0x3D,
+  PID_SCAN_3: 0x79,
+  PID_SCAN_4: 0xB5,
+  PID_SCAN_5: 0xF1,
+});
 const LIVE = new Set(ALL_LIVE_PIDS);
 const hex = (v, width = 2) => Number(v).toString(16).toUpperCase().padStart(width, "0");
 const valueOf = (word) => word?.firstByte ?? word?.first ?? word?.rawBytes?.[0] ?? null;
@@ -22,6 +31,23 @@ function indexedWords(frame) {
 function dataWords(frame) {
   const map = indexedWords(frame);
   const inspector = map.has(0);
+  const frameT = Number(frame?.t_us);
+  // SME-105 frames 12..15 omit IW1 (+5000 us), shifting sequential inspector
+  // slots by 1. Use 2500 us CART slot timing when timestamps are present.
+  if (Number.isFinite(frameT)) {
+    const timedOut = [];
+    let usedTiming = false;
+    for (const word of frame?.words || []) {
+      const wt = Number(word?.t_us);
+      if (!Number.isFinite(wt) || word?.slot === 0) continue;
+      usedTiming = true;
+      const timedSlot = Math.round((wt - frameT) / 2500);
+      if (timedSlot >= 3 && timedSlot <= 16) {
+        timedOut.push({ slot: inspector ? timedSlot - 1 : timedSlot, column: timedSlot - 3, word });
+      }
+    }
+    if (usedTiming) return timedOut.sort((a, b) => a.column - b.column);
+  }
   const start = inspector ? 2 : 3; // CART IW2; IW1/status comes from cart-status.
   const out = [];
   for (let slot = start; slot <= 15; slot += 1) if (map.has(slot)) out.push({ slot, column: slot - start, word: map.get(slot) });
@@ -32,8 +58,11 @@ function blocksOf(input) {
   return input?.blocks || [];
 }
 function profileOffset(profile, frame, ordinal) {
-  if (profile === "DMR_REG") return 0x10 + Math.max(0, frame - 1) * 4 + ordinal;
-  if (["DMR_RAM0", "DMR_RAM1"].includes(profile)) return 0x01 + Math.max(0, frame - 1) * 4 + ordinal;
+  if (ordinal < 0 || ordinal >= 4) return null;
+  if (profile === "DMR_REG") return frame >= 1 && frame <= 15 ? 0x10 + (frame - 1) * 4 + ordinal : null;
+  if (["DMR_RAM0", "DMR_RAM1", "DMR_RAM2", "DMR_RAM3"].includes(profile)) {
+    return frame >= 1 && frame <= 15 ? 0x01 + (frame - 1) * 4 + ordinal : null;
+  }
   if (["MEM", "MEM_PARITY", "MEM_OFF0"].includes(profile)) return frame;
   return null;
 }
@@ -41,6 +70,8 @@ function profileBase(profile, status) {
   if (profile === "DMR_REG") return { value: 0, evidence: "Base from profile DMR_REG" };
   if (profile === "DMR_RAM0") return { value: 0x80, evidence: "Base from profile DMR_RAM0" };
   if (profile === "DMR_RAM1") return { value: 0x100, evidence: "Base from profile DMR_RAM1" };
+  if (profile === "DMR_RAM2") return { value: 0x140, evidence: "Base from profile DMR_RAM2" };
+  if (profile === "DMR_RAM3") return { value: 0x180, evidence: "Base from profile DMR_RAM3" };
   if (status?.dmrBase != null) return { value: status.dmrBase, evidence: "Base from IW1" };
   return { value: null, evidence: "Base unknown" };
 }
@@ -117,4 +148,115 @@ export function decodePidMapBlocks(input) {
   }
   return { pids: [...found.values()].sort((a, b) => a.pid - b.pid),
     slotLayoutPreserved: true, evidenceStatus: "Observed parity-valid nonzero PID index; dictionary status is not discovery evidence" };
+}
+
+/** Candidate 10-bit Intel 8061 A/D preview for even/odd byte pairs in 0x0100..0x013F. */
+export function decodeAdPairs(dmrValues) {
+  const entries = Array.isArray(dmrValues) ? dmrValues : (dmrValues?.values || []);
+  const byAddr = new Map();
+  for (const item of entries) {
+    if (Number.isInteger(item?.address) && item.address >= 0x0100 && item.address <= 0x013F) {
+      byAddr.set(item.address, item);
+    }
+  }
+  const evidenceStatus = "Candidate 10-bit 8061 A/D interpretation — unverified";
+  const pairs = [];
+  for (let addr = 0x0100; addr <= 0x013E; addr += 2) {
+    const loEntry = byAddr.get(addr);
+    const hiEntry = byAddr.get(addr + 1);
+    const lo = loEntry?.lastByte ?? loEntry?.firstByte;
+    const hi = hiEntry?.lastByte ?? hiEntry?.firstByte;
+    if (!Number.isInteger(lo) || !Number.isInteger(hi)) continue;
+    const count10 = ((hi & 0xFF) << 2) | ((lo & 0xFF) >> 6);
+    const volts = (count10 * 5.0) / 1024;
+    pairs.push({
+      address: addr,
+      highAddress: addr + 1,
+      hexAddress: `0x${hex(addr, 4)}..0x${hex(addr + 1, 4)}`,
+      lo: lo & 0xFF,
+      hi: hi & 0xFF,
+      count10,
+      volts,
+      lowBitsZero: (lo & 0x3F) === 0,
+      changed: Boolean(loEntry?.changed || hiEntry?.changed),
+      evidenceStatus,
+    });
+  }
+  return { pairs, evidenceStatus };
+}
+
+/** Decode mode-21H 12-bit slots for PID_SCAN_1..5 (covering PIDs 0x01..0xFF). */
+export function decodePidScanBlocks(input, profileName = null) {
+  const profile = String(profileName || input?.profile || "").toUpperCase();
+  const basePid = PID_SCAN_BASES[profile] ?? null;
+  const blocks = blocksOf(input);
+  const hasLoadBlock = blocks.some((block) => decodeStatusBlock(block?.frames || []).currentMode === 0x41);
+  let mapLoadSeen = !hasLoadBlock;
+  const stats = new Map();
+  const blockResults = [];
+  for (const [blockIndex, block] of blocks.entries()) {
+    const frames = block?.frames || [];
+    const status = decodeStatusBlock(frames);
+    const mode = status.currentMode;
+    if (mode === 0x41) mapLoadSeen = true;
+    const blockResult = { blockIndex, currentMode: mode, samples: 0, badParityCount: 0 };
+    if (basePid == null || mode !== 0x21 || !mapLoadSeen) {
+      blockResults.push(blockResult);
+      continue;
+    }
+    for (const frame of frames) {
+      const fid = frameId(frame);
+      if (!Number.isInteger(fid) || fid < 1 || fid > 15) continue;
+      for (const { column, word } of dataWords(frame)) {
+        if (column < 0 || column >= 4) continue;
+        const pid = basePid + (fid - 1) * 4 + column;
+        if (pid > 0xFF) continue;
+        const first = valueOf(word), second = secondOf(word);
+        if (!Number.isInteger(first) || !Number.isInteger(second)) continue;
+        if (!parityOk(first, second)) {
+          blockResult.badParityCount += 1;
+          continue;
+        }
+        const raw = ((second & 0x0F) << 8) | (first & 0xFF);
+        let item = stats.get(pid);
+        if (!item) {
+          const inLive = LIVE.has(pid);
+          const knownName = Object.hasOwn(PIDS, pid) ? PIDS[pid][0] : null;
+          const pidStatus = inLive ? "known_in_live" : knownName ? "known_in_dictionary_only" : "undiscovered_on_sme105";
+          item = {
+            pid,
+            hex: hex(pid),
+            samples: 0,
+            firstRaw: raw,
+            lastRaw: raw,
+            minRaw: raw,
+            maxRaw: raw,
+            nonZero: false,
+            changed: false,
+            knownName,
+            inLive,
+            status: pidStatus,
+          };
+          stats.set(pid, item);
+        }
+        item.samples += 1;
+        blockResult.samples += 1;
+        item.lastRaw = raw;
+        if (raw < item.minRaw) item.minRaw = raw;
+        if (raw > item.maxRaw) item.maxRaw = raw;
+        if (raw !== 0) item.nonZero = true;
+        item.changed = item.minRaw !== item.maxRaw;
+      }
+    }
+    blockResults.push(blockResult);
+  }
+  const pids = [...stats.values()].sort((a, b) => a.pid - b.pid);
+  return {
+    profile: basePid != null ? profile : (profile || null),
+    blocks: blockResults,
+    pids,
+    nonZeroPids: pids.filter((item) => item.nonZero),
+    newNonZeroPids: pids.filter((item) => item.nonZero && !item.inLive),
+    evidenceStatus: "Observed raw 12-bit mode-21H slots; unknown PIDs are unscaled",
+  };
 }

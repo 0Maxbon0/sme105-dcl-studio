@@ -14,11 +14,16 @@ constexpr uint8_t dmrOffset(uint8_t profile, uint8_t frame, uint8_t column) {
 }
 
 constexpr uint8_t dmrQualifier(uint8_t profile) {
-  return profile == 1 ? 0x08 : (profile == 2 ? 0x10 : 0x00);
+  return profile == 1 ? 0x08 :
+         profile == 2 ? 0x10 :
+         profile == 3 ? 0x14 :
+         profile == 4 ? 0x18 : 0x00;
 }
 
 static_assert(dmrOffset(0, 1, 0) == 0x10 && dmrOffset(0, 15, 3) == 0x4B,
               "DMR_REG covers offsets 10..4B");
 static_assert(dmrOffset(1, 1, 0) == 0x01 && dmrOffset(1, 15, 3) == 0x3C &&
-              dmrOffset(2, 1, 0) == 0x01 && dmrOffset(2, 15, 3) == 0x3C,
+              dmrOffset(2, 1, 0) == 0x01 && dmrOffset(2, 15, 3) == 0x3C &&
+              dmrOffset(3, 1, 0) == 0x01 && dmrOffset(3, 15, 3) == 0x3C &&
+              dmrOffset(4, 1, 0) == 0x01 && dmrOffset(4, 15, 3) == 0x3C,
               "DMR RAM windows cover offsets 01..3C without skip offset zero");

@@ -43,6 +43,7 @@
 #include <algorithm>
 #include "live_all_map.h"
 #include "dmr_map.h"
+#include "pid_scan_map.h"
 #include "telemetry_ring.h"
 
 // Arduino ESP32 normally marks a freshly OTA-booted image VALID inside
@@ -124,7 +125,7 @@ constexpr uint32_t kOtaCurrentVersion = 1;
 // still be able to boot PENDING_VERIFY from an older accepted version and
 // prove their manifest before promoting ota_ver. On a VALID app with NO pending
 // ledger, a supervised physical USB flash may adopt this build baseline.
-constexpr uint32_t kUsbInstalledBuildVersion = 32;
+constexpr uint32_t kUsbInstalledBuildVersion = 33;
 // This field build permits active-master commands only after the required
 // per-boot TX2_BENCH passes and each fixed profile is explicitly armed.
 constexpr bool kActiveMasterQualified = true;
@@ -171,11 +172,25 @@ constexpr uint8_t kVariantMemGenericParity = 29;
 constexpr uint8_t kVariantListen = 30;
 constexpr uint8_t kVariantPidMap23 = 31, kVariantDmrReg = 32;
 constexpr uint8_t kVariantDmrRam0 = 33, kVariantDmrRam1 = 34;
+constexpr uint8_t kVariantPidScan1 = 35, kVariantPidScan2 = 36;
+constexpr uint8_t kVariantPidScan3 = 37, kVariantPidScan4 = 38;
+constexpr uint8_t kVariantPidScan5 = 39;
+constexpr uint8_t kVariantDmrRam2 = 40, kVariantDmrRam3 = 41;
 constexpr bool isDmrWindowVariant(uint8_t v) {
-  return v == kVariantDmrReg || v == kVariantDmrRam0 || v == kVariantDmrRam1;
+  return v == kVariantDmrReg || v == kVariantDmrRam0 || v == kVariantDmrRam1 ||
+         v == kVariantDmrRam2 || v == kVariantDmrRam3;
 }
 constexpr uint8_t dmrWindowProfile(uint8_t v) {
-  return v == kVariantDmrReg ? 0 : v == kVariantDmrRam0 ? 1 : 2;
+  return v == kVariantDmrReg ? 0 :
+         v == kVariantDmrRam0 ? 1 :
+         v == kVariantDmrRam1 ? 2 :
+         v == kVariantDmrRam2 ? 3 : 4;
+}
+constexpr bool isPidScanVariant(uint8_t v) {
+  return v >= kVariantPidScan1 && v <= kVariantPidScan5;
+}
+constexpr uint8_t pidScanProfile(uint8_t v) {
+  return static_cast<uint8_t>(v - kVariantPidScan1);
 }
 constexpr bool isMemVariant(uint8_t v) {
   return v == kVariantMem || v == kVariantMemOff0 || v == kVariantMemSingle ||
@@ -188,7 +203,7 @@ constexpr bool isDiscoveryReadVariant(uint8_t v) {
   return v == kVariantEcuStatus || v == kVariantPidMap || v == kVariantDmrMap ||
          v == kVariantDmrValues || v == kVariantBothValues || v == kVariantPidMapAlt ||
          v == kVariantPidMapTx || v == kVariantPidValues || v == kVariantPidMap23 ||
-         isDmrWindowVariant(v);
+         isDmrWindowVariant(v) || isPidScanVariant(v);
 }
 constexpr bool isLiveVariant(uint8_t v) {
   return v == kVariantLive || v == kVariantLive2 || v == kVariantLive3 || v == kVariantAllLive;
@@ -200,7 +215,7 @@ constexpr bool isRepeating(uint8_t v) {
   // CLR (02 91), CLEAR_A1 (01 A1) and CLEAR_F4 (01 F4) are deliberately
   // single-shot; do not repeat a state-clearing request.
   return isSelfTest(v) || isLiveVariant(v) || isDmrWindowVariant(v) ||
-         (isMemMapVariant(v) && v != kVariantMemSingle);
+         isPidScanVariant(v) || (isMemMapVariant(v) && v != kVariantMemSingle);
 }
 constexpr bool isSingleShotCandidate(uint8_t v) {
   return v == kVariantClear || v == kVariantClearA1 || v == kVariantClearF4 ||
@@ -253,6 +268,7 @@ constexpr CmdWord IRAM_ATTR word(uint8_t variant, uint8_t slot) {
                       variant == kVariantPidValues ? CmdWord{0x21,0xF6} :
                       variant == kVariantPidMap23 ? CmdWord{0x23,0x5E} :
                       isDmrWindowVariant(variant) ? CmdWord{0x42,0xA6} :
+                      isPidScanVariant(variant) ? CmdWord{0x41,0x96} :
                       CmdWord{0x26,0xA4}) :
          variant == kVariantOffline ? CmdWord{0x7F,0x20} : CmdWord{0x00,0xA0};
 }
@@ -341,19 +357,42 @@ static_assert(isDiscoveryReadVariant(kVariantPidMap23) && !isRepeating(kVariantP
               isRequestVariant(kVariantPidMap23) && joinsRunningCart(kVariantPidMap23),
               "PIDMAP_23 is a fixed single-shot discovery read");
 static_assert(isDmrWindowVariant(kVariantDmrReg) && isDmrWindowVariant(kVariantDmrRam0) &&
-              isDmrWindowVariant(kVariantDmrRam1) && isRepeating(kVariantDmrReg) &&
+              isDmrWindowVariant(kVariantDmrRam1) && isDmrWindowVariant(kVariantDmrRam2) &&
+              isDmrWindowVariant(kVariantDmrRam3) && isRepeating(kVariantDmrReg) &&
               isRepeating(kVariantDmrRam0) && isRepeating(kVariantDmrRam1) &&
+              isRepeating(kVariantDmrRam2) && isRepeating(kVariantDmrRam3) &&
               joinsRunningCart(kVariantDmrReg) && joinsRunningCart(kVariantDmrRam0) &&
-              joinsRunningCart(kVariantDmrRam1) && !isLiveVariant(kVariantDmrReg) &&
-              !isLiveVariant(kVariantDmrRam0) && !isLiveVariant(kVariantDmrRam1),
+              joinsRunningCart(kVariantDmrRam1) && joinsRunningCart(kVariantDmrRam2) &&
+              joinsRunningCart(kVariantDmrRam3) && !isLiveVariant(kVariantDmrReg) &&
+              !isLiveVariant(kVariantDmrRam0) && !isLiveVariant(kVariantDmrRam1) &&
+              !isLiveVariant(kVariantDmrRam2) && !isLiveVariant(kVariantDmrRam3),
               "DMR windows are bounded non-live read profiles");
+static_assert(isPidScanVariant(kVariantPidScan1) && isPidScanVariant(kVariantPidScan2) &&
+              isPidScanVariant(kVariantPidScan3) && isPidScanVariant(kVariantPidScan4) &&
+              isPidScanVariant(kVariantPidScan5) && isRepeating(kVariantPidScan1) &&
+              isRepeating(kVariantPidScan2) && isRepeating(kVariantPidScan3) &&
+              isRepeating(kVariantPidScan4) && isRepeating(kVariantPidScan5) &&
+              joinsRunningCart(kVariantPidScan1) && joinsRunningCart(kVariantPidScan2) &&
+              joinsRunningCart(kVariantPidScan3) && joinsRunningCart(kVariantPidScan4) &&
+              joinsRunningCart(kVariantPidScan5) && !isLiveVariant(kVariantPidScan1) &&
+              !isLiveVariant(kVariantPidScan2) && !isLiveVariant(kVariantPidScan3) &&
+              !isLiveVariant(kVariantPidScan4) && !isLiveVariant(kVariantPidScan5),
+              "PID scan profiles are bounded non-live read-only discovery scans");
 static_assert(hasEnvelope(kVariantPidMap23, 0x23, 0x5E) &&
               hasEnvelope(kVariantDmrReg, 0x42, 0xA6) &&
               hasEnvelope(kVariantDmrRam0, 0x42, 0xA6) &&
-              hasEnvelope(kVariantDmrRam1, 0x42, 0xA6),
-              "PID map and DMR profile envelopes are fixed");
+              hasEnvelope(kVariantDmrRam1, 0x42, 0xA6) &&
+              hasEnvelope(kVariantDmrRam2, 0x42, 0xA6) &&
+              hasEnvelope(kVariantDmrRam3, 0x42, 0xA6) &&
+              hasEnvelope(kVariantPidScan1, 0x41, 0x96) &&
+              hasEnvelope(kVariantPidScan2, 0x41, 0x96) &&
+              hasEnvelope(kVariantPidScan3, 0x41, 0x96) &&
+              hasEnvelope(kVariantPidScan4, 0x41, 0x96) &&
+              hasEnvelope(kVariantPidScan5, 0x41, 0x96),
+              "PID map, PID scan and DMR profile envelopes are fixed");
 static_assert(parity(0x23, 0x0E) == 0x5E && parity(0x00, 0x00) == 0xA0 &&
-              parity(0x08, 0x00) == 0x20 && parity(0x10, 0x00) == 0xB0,
+              parity(0x08, 0x00) == 0x20 && parity(0x10, 0x00) == 0xB0 &&
+              parity(0x14, 0x00) == 0xF0 && parity(0x18, 0x00) == 0x30,
               "PID-map, qualifier and DMR offset parity");
 static_assert(kDmrMapWords == 60 && dmrQualifierWord(kVariantDmrReg).first == 0x00 &&
               dmrQualifierWord(kVariantDmrReg).second == 0xA0 &&
@@ -361,12 +400,30 @@ static_assert(kDmrMapWords == 60 && dmrQualifierWord(kVariantDmrReg).first == 0x
               dmrQualifierWord(kVariantDmrRam0).second == 0x20 &&
               dmrQualifierWord(kVariantDmrRam1).first == 0x10 &&
               dmrQualifierWord(kVariantDmrRam1).second == 0xB0 &&
+              dmrQualifierWord(kVariantDmrRam2).first == 0x14 &&
+              dmrQualifierWord(kVariantDmrRam2).second == 0xF0 &&
+              dmrQualifierWord(kVariantDmrRam3).first == 0x18 &&
+              dmrQualifierWord(kVariantDmrRam3).second == 0x30 &&
               dmrOffset(0, 1, 0) != 0 && dmrOffset(0, 15, 3) != 0 &&
               dmrOffset(1, 1, 0) != 0 && dmrOffset(1, 15, 3) != 0 &&
-              dmrOffset(2, 1, 0) != 0 && dmrOffset(2, 15, 3) != 0,
+              dmrOffset(2, 1, 0) != 0 && dmrOffset(2, 15, 3) != 0 &&
+              dmrOffset(3, 1, 0) != 0 && dmrOffset(3, 15, 3) != 0 &&
+              dmrOffset(4, 1, 0) != 0 && dmrOffset(4, 15, 3) != 0,
               "DMR map size, nonzero offsets and fixed qualifiers");
+static_assert(pidScanPid(0, 1, 0) == 0x01 && pidScanPid(0, 15, 3) == 0x3C &&
+              pidScanPid(1, 1, 0) == 0x3D && pidScanPid(1, 15, 3) == 0x78 &&
+              pidScanPid(2, 1, 0) == 0x79 && pidScanPid(2, 15, 3) == 0xB4 &&
+              pidScanPid(3, 1, 0) == 0xB5 && pidScanPid(3, 15, 3) == 0xF0 &&
+              pidScanPid(4, 1, 0) == 0xF1 && pidScanPid(4, 4, 2) == 0xFF &&
+              pidScanPid(4, 4, 3) == 0x00 && pidScanExpectedCount(0) == 60 &&
+              pidScanExpectedCount(4) == 15,
+              "PID scan profiles cover 0x01..0xFF without zero slots");
 static_assert(kVariantPidMap23 == 31 && kVariantDmrReg == 32 &&
-              kVariantDmrRam0 == 33 && kVariantDmrRam1 == 34, "new profile IDs");
+              kVariantDmrRam0 == 33 && kVariantDmrRam1 == 34 &&
+              kVariantPidScan1 == 35 && kVariantPidScan2 == 36 &&
+              kVariantPidScan3 == 37 && kVariantPidScan4 == 38 &&
+              kVariantPidScan5 == 39 && kVariantDmrRam2 == 40 &&
+              kVariantDmrRam3 == 41, "new profile IDs");
 static_assert(kVariantA4 == 0 && kVariant0E == 1 && kVariantLive == 2 &&
               kVariantOffline == 5 && kVariantLive2 == 6 && kVariantKoeo == 7 &&
               kVariantKoer == 8 && kVariantClear == 9 && kVariantMem == 10 &&
@@ -441,7 +498,11 @@ const __FlashStringHelper* variantName(uint8_t v) {
          v == kVariantMemGenericParity ? F("MEM_PARITY") :
          v == kVariantListen ? F("LISTEN") :
          v == kVariantPidMap23 ? F("PIDMAP_23") : v == kVariantDmrReg ? F("DMR_REG") :
-         v == kVariantDmrRam0 ? F("DMR_RAM0") : v == kVariantDmrRam1 ? F("DMR_RAM1") : F("OFF");
+         v == kVariantDmrRam0 ? F("DMR_RAM0") : v == kVariantDmrRam1 ? F("DMR_RAM1") :
+         v == kVariantDmrRam2 ? F("DMR_RAM2") : v == kVariantDmrRam3 ? F("DMR_RAM3") :
+         v == kVariantPidScan1 ? F("PID_SCAN_1") : v == kVariantPidScan2 ? F("PID_SCAN_2") :
+         v == kVariantPidScan3 ? F("PID_SCAN_3") : v == kVariantPidScan4 ? F("PID_SCAN_4") :
+         v == kVariantPidScan5 ? F("PID_SCAN_5") : F("OFF");
 }
 
 HardwareSerial referenceBus(2);
@@ -2199,6 +2260,8 @@ bool IRAM_ATTR headerValid(uint8_t id, uint8_t expectedPhase) {
 // Live data: the first TX block loads mode 41H, every later block 21H.
 CmdWord IRAM_ATTR dpsWord(uint8_t index) {
   if (isLiveVariant(variant) && index == 2 && dpsBlocks == 0) return CmdWord{0x41, 0x96};
+  if (isPidScanVariant(variant) && index == 2)
+    return dpsBlocks == 0 ? CmdWord{0x41, 0x96} : CmdWord{0x21, 0xF6};
   // 42H loads the address list once; each following block uses the selected
   // fixed 22H continuation candidate. MEM_SINGLE never repeats its first block.
   if (isMemVariant(variant) && index == 2)
@@ -2220,6 +2283,11 @@ bool IRAM_ATTR liveMapFrame(uint8_t frame) {
 }
 bool IRAM_ATTR dmrMapFrame(uint8_t frame) {
   return isDmrWindowVariant(variant) && dpsBlocks == 1 && frame >= 1 && frame <= 15 &&
+         nearUs(framePeriodUs, kLiveFramePeriodUs, 600);
+}
+bool IRAM_ATTR pidScanMapFrame(uint8_t frame) {
+  return isPidScanVariant(variant) && dpsBlocks == 1 && frame >= 1 && frame <= kPidScanFrames &&
+         pidScanPid(pidScanProfile(variant), frame, 0) != 0 &&
          nearUs(framePeriodUs, kLiveFramePeriodUs, 600);
 }
 bool IRAM_ATTR memMapFrame(uint8_t frame) {
@@ -2250,6 +2318,7 @@ void IRAM_ATTR armExtra(uint8_t frame, uint32_t target, uint8_t column = 0) {
     return;
   }
   extraWord = isDmrWindowVariant(variant) ? offsetWord(dmrOffset(dmrWindowProfile(variant), frame, column)) :
+              isPidScanVariant(variant) ? pidWord(pidScanPid(pidScanProfile(variant), frame, column)) :
               isMemMapVariant(variant) ? offsetWord(frame) : pidWord(livePid(frame, column));
   extraTargetUs = target;
   extraFrame = frame;
@@ -2383,13 +2452,16 @@ void IRAM_ATTR uart2ISR(void*) {
         // Schedule each following map word only after this word's physical
         // pad and DE checks pass. Keep independent watchdogs/gates per word.
         if ((variant == kVariantAllLive && extraColumn + 1 < kAllLiveColumns) ||
-            (isDmrWindowVariant(variant) && extraColumn + 1 < kDmrMapColumns))
+            (isDmrWindowVariant(variant) && extraColumn + 1 < kDmrMapColumns) ||
+            (isPidScanVariant(variant) && extraColumn + 1 < kPidScanColumns &&
+             pidScanPid(pidScanProfile(variant), extraFrame, extraColumn + 1) != 0))
           armExtra(extraFrame, extraTargetUs + 2500, extraColumn + 1);
       } else {
         ++wordsVerified;
         if (wordsVerified == 4 && !repeatDps) captureOnly = true;
         // Frames 1..3 of the map block: PID word follows in IW2.
-        if ((index >= 1 && (liveMapFrame(index) || memMapFrame(index) || dmrMapFrame(index))) ||
+        if ((index >= 1 && (liveMapFrame(index) || memMapFrame(index) ||
+                            dmrMapFrame(index) || pidScanMapFrame(index))) ||
             (index == 0 && variant == kVariantMemOff0 && memMapFrame(index)))
           armExtra(index, txStartUs[index] + 2500);
       }
@@ -2434,7 +2506,8 @@ void IRAM_ATTR onFrameHeader(uint8_t id) {
   if (joinMode && id == 0) framePeriodUs = 0;
   if (id >= 4) {
     if (!repeatDps) faultISR(CART_PHASE);
-    else if (liveMapFrame(id) || memMapFrame(id) || dmrMapFrame(id)) armExtra(id, sync + 2917 + 2500);
+    else if (liveMapFrame(id) || memMapFrame(id) || dmrMapFrame(id) || pidScanMapFrame(id))
+      armExtra(id, sync + 2917 + 2500);
     return;
   }
   if (id == 0 && repeatDps) {
@@ -2448,6 +2521,12 @@ void IRAM_ATTR onFrameHeader(uint8_t id) {
     if (isDmrWindowVariant(variant) && dpsBlocks == 1 &&
         (pidWordsStarted != kDmrMapWords || pidWordsVerified != kDmrMapWords)) {
       faultISR(CART_PHASE); return;
+    }
+    if (isPidScanVariant(variant) && dpsBlocks == 1) {
+      const uint8_t expected = pidScanExpectedCount(pidScanProfile(variant));
+      if (pidWordsStarted != expected || pidWordsVerified != expected) {
+        faultISR(CART_PHASE); return;
+      }
     }
     if (stopAtBlock) { captureOnly = true; return; }
     if (wordsStarted == 4) ++dpsBlocks;
@@ -3182,6 +3261,13 @@ void beginSession(Stage target, uint8_t kind) {
   portENTER_CRITICAL(&txLock);
   padEvidence.begin();
   wordsStarted = wordsVerified = padCount = 0;
+  pidWordsStarted = pidWordsVerified = 0;
+  rxRead = rxWrite = 0;
+  rxTotal = lostRx = uartErr = 0;
+  dpsBlocks = 0;
+  repeatDps = stopAtBlock = frameLocked = false;
+  extraArmed = extraInFlight = false;
+  extraColumn = 0;
   for (uint8_t i = 0; i < 4; ++i) {
     padRx[i][0] = padRx[i][1] = 0; txStartUs[i] = txDoneUs[i] = 0;
   }
@@ -3339,7 +3425,7 @@ void flushPadReports() {
     out.print(F(" done_us=")); out.print(record.done);
     out.print(F(" match=")); out.print(record.completed && record.match ? 1 : 0);
     out.print(F(" evidence=2 epoch=")); out.print(record.epoch);
-    out.print(F(" boot_id=")); out.print(record.boot);
+    out.print(F(" boot_id=")); printHex32(out, record.boot);
     out.print(F(" tx_seq=")); out.print(record.sequence);
     out.print(F(" block=")); out.print(record.block);
     out.print(F(" complete=")); out.println(record.completed ? 1 : 0);
@@ -3355,7 +3441,7 @@ void flushRaw(bool allowDrop = false) {
   const bool bufferOnly = recoveryState == RECOVERY_DETACHED ||
       recoveryState == RECOVERY_PENDING_RESUME ||
       recoveryState == RECOVERY_REPLAYING;
-  if (variant == kVariantAllLive || isDmrWindowVariant(variant)) {
+  if (variant == kVariantAllLive || isDmrWindowVariant(variant) || isPidScanVariant(variant)) {
     // Compact batches keep the 39-channel stream below the USB 115200-baud
     // budget. The retention ring separately keeps sequenced raw byte records.
     // Flush within 2 ms of the last byte or at 16 events, including at END.
@@ -3431,7 +3517,7 @@ void pollActive() {
         variant == kVariantKoer ? kKoerCaptureMs :
         (variant == kVariantClear || variant == kVariantClearA1 ||
          variant == kVariantClearF4) ? kClearCaptureMs :
-        (isMemVariant(variant) || isDmrWindowVariant(variant)) ? kMemCaptureMs :
+        (isMemVariant(variant) || isDmrWindowVariant(variant) || isPidScanVariant(variant)) ? kMemCaptureMs :
         variant == kVariantPidMapTx ? kPidMapTxCaptureMs :
         isLiveVariant(variant) ? kLiveCaptureMs :
         variant == kVariantOffline ? kOfflineCaptureMs : kCaptureMs;
@@ -3477,7 +3563,7 @@ void pollActive() {
     if (elapsed >= limit) {
       // A repeated DPS ends only at a block boundary, never mid-request.
       if (stage == CART_READ && repeatDps && !isMemVariant(variant) &&
-          !isDmrWindowVariant(variant) &&
+          !isDmrWindowVariant(variant) && !isPidScanVariant(variant) &&
           !captureOnly && elapsed < limit + 3000) {
         stopAtBlock = true;
         return;
@@ -3508,10 +3594,22 @@ void reportEnd() {
     if (n > 0 && static_cast<size_t>(n) < rem) { p += n; rem -= n; }
   }
   if (isDmrWindowVariant(variant)) {
+    const char* dmrName = variant == kVariantDmrReg ? "DMR_REG" :
+                          variant == kVariantDmrRam0 ? "DMR_RAM0" :
+                          variant == kVariantDmrRam1 ? "DMR_RAM1" :
+                          variant == kVariantDmrRam2 ? "DMR_RAM2" : "DMR_RAM3";
     n = snprintf(p, rem, "EVENT dmr_map profile=%s sent=%u verified=%u offsets=%u\n",
-        variant == kVariantDmrReg ? "DMR_REG" : variant == kVariantDmrRam0 ? "DMR_RAM0" : "DMR_RAM1",
+        dmrName,
         static_cast<unsigned>(pidWordsStarted), static_cast<unsigned>(pidWordsVerified),
         static_cast<unsigned>(kDmrMapWords));
+    if (n > 0 && static_cast<size_t>(n) < rem) { p += n; rem -= n; }
+  }
+  if (isPidScanVariant(variant)) {
+    const uint8_t profile = pidScanProfile(variant);
+    n = snprintf(p, rem, "EVENT pid_scan_map profile=%s sent=%u verified=%u pids=%u\n",
+        pidScanProfileName(profile),
+        static_cast<unsigned>(pidWordsStarted), static_cast<unsigned>(pidWordsVerified),
+        static_cast<unsigned>(pidScanExpectedCount(profile)));
     if (n > 0 && static_cast<size_t>(n) < rem) { p += n; rem -= n; }
   }
   if (repeatDps) {
@@ -4274,35 +4372,9 @@ void runCommand(const char* cmd) {
     return;
   }
   if (otaFirstBootPending &&
-      (!strcmp(cmd, "OBSERVE") || !strcmp(cmd, "READ_A4") ||
-       !strcmp(cmd, "READ_0E") || !strcmp(cmd, "LISTEN_9600") ||
-       !strcmp(cmd, "READ_KOEO") || !strcmp(cmd, "READ_KOER") ||
-       !strcmp(cmd, "READ_CLR") || !strcmp(cmd, "READ_MEM") || !strcmp(cmd, "READ_LIVE3") || !strcmp(cmd, "READ_ALL") ||
-       !strcmp(cmd, "READ_OFF") ||
-       !strcmp(cmd, "READ_LIVE") || !strcmp(cmd, "ARM_LIVE") ||
-       !strcmp(cmd, "READ_LIVE2") || !strcmp(cmd, "ARM_LIVE2") ||
-       !strcmp(cmd, "READ_ECU_STATUS") || !strcmp(cmd, "ARM_ECU_STATUS") ||
-       !strcmp(cmd, "READ_PIDMAP") || !strcmp(cmd, "ARM_PIDMAP") ||
-       !strcmp(cmd, "READ_DMRMAP") || !strcmp(cmd, "ARM_DMRMAP") ||
-       !strcmp(cmd, "READ_DMR") || !strcmp(cmd, "ARM_DMR") ||
-       !strcmp(cmd, "READ_BOTH") || !strcmp(cmd, "ARM_BOTH") ||
-       !strcmp(cmd, "READ_PIDMAP_ALT") || !strcmp(cmd, "ARM_PIDMAP_ALT") ||
-       !strcmp(cmd, "READ_KOEO_ALT") || !strcmp(cmd, "ARM_KOEO_ALT") ||
-       !strcmp(cmd, "READ_CLEAR_A1") || !strcmp(cmd, "ARM_CLEAR_A1") ||
-       !strcmp(cmd, "READ_CLEAR_F4") || !strcmp(cmd, "ARM_CLEAR_F4") ||
-       !strcmp(cmd, "READ_CHANGE_BAUD") || !strcmp(cmd, "ARM_CHANGE_BAUD") ||
-       !strcmp(cmd, "READ_DMRMAP_TX") || !strcmp(cmd, "ARM_DMRMAP_TX") ||
-       !strcmp(cmd, "READ_STOP_PID_FLOW") || !strcmp(cmd, "ARM_STOP_PID_FLOW") ||
-       !strcmp(cmd, "READ_PIDMAP_TX") || !strcmp(cmd, "ARM_PIDMAP_TX") ||
-       !strcmp(cmd, "READ_PID_VALUES") || !strcmp(cmd, "ARM_PID_VALUES") ||
-       !strcmp(cmd, "READ_MEM_OFF0") || !strcmp(cmd, "ARM_MEM_OFF0") ||
-       !strcmp(cmd, "READ_MEM_SINGLE") || !strcmp(cmd, "ARM_MEM_SINGLE") ||
-       !strcmp(cmd, "READ_MEM_PARITY") || !strcmp(cmd, "ARM_MEM_PARITY") ||
+      (!strcmp(cmd, "OBSERVE") || !strcmp(cmd, "LISTEN_9600") ||
        !strcmp(cmd, "TX2_BENCH") || !strcmp(cmd, "DE_BENCH") ||
-       !strcmp(cmd, "ARM_A4") || !strcmp(cmd, "ARM_0E") ||
-       !strcmp(cmd, "ARM_KOEO") || !strcmp(cmd, "ARM_KOER") ||
-       !strcmp(cmd, "ARM_CLR") || !strcmp(cmd, "ARM_MEM") || !strcmp(cmd, "ARM_LIVE3") || !strcmp(cmd, "ARM_ALL") ||
-       !strcmp(cmd, "ARM_OFF"))) {
+       !strncmp(cmd, "ARM_", 4) || !strncmp(cmd, "READ_", 5))) {
     out.println(F("DENIED boot_health_pending"));
     return;
   }
@@ -4401,19 +4473,19 @@ void runCommand(const char* cmd) {
   if (!strcmp(cmd, "HELLO")) { out.println(F("HELLO SME105_USB_BRIDGE_V1 protocol=1 usb_baud=115200 no_auto_tx=1")); return; }
   if (!strcmp(cmd, "HELP")) {
 #ifdef SME105_BLE
-    out.println(F("COMMANDS HELLO HELP STATUS PINS BLE_STATUS TX2_BENCH LISTEN_9600 OBSERVE ARM_A4 READ_A4 ARM_0E READ_0E ARM_KOEO READ_KOEO ARM_KOEO_ALT READ_KOEO_ALT ARM_KOER READ_KOER ARM_LIVE READ_LIVE ARM_LIVE2 READ_LIVE2 ARM_LIVE3 READ_LIVE3 ARM_ALL READ_ALL ARM_CLR READ_CLR ARM_CLEAR_A1 READ_CLEAR_A1 ARM_CLEAR_F4 READ_CLEAR_F4 ARM_OFF READ_OFF ARM_ECU_STATUS READ_ECU_STATUS ARM_PIDMAP READ_PIDMAP ARM_PIDMAP_ALT READ_PIDMAP_ALT ARM_DMRMAP READ_DMRMAP ARM_DMR READ_DMR ARM_BOTH READ_BOTH ARM_CHANGE_BAUD READ_CHANGE_BAUD ARM_DMRMAP_TX READ_DMRMAP_TX ARM_STOP_PID_FLOW READ_STOP_PID_FLOW ARM_PIDMAP_TX READ_PIDMAP_TX ARM_PID_VALUES READ_PID_VALUES ARM_MEM READ_MEM ARM_MEM_OFF0 READ_MEM_OFF0 ARM_MEM_SINGLE READ_MEM_SINGLE ARM_MEM_PARITY READ_MEM_PARITY ARM_PIDMAP_23 READ_PIDMAP_23 ARM_DMR_REG READ_DMR_REG ARM_DMR_RAM0 READ_DMR_RAM0 ARM_DMR_RAM1 READ_DMR_RAM1 DE_BENCH RMT_DUMP STOP RESET_IDLE REBOOT"));
+    out.println(F("COMMANDS HELLO HELP STATUS PINS BLE_STATUS TX2_BENCH LISTEN_9600 OBSERVE ARM_A4 READ_A4 ARM_0E READ_0E ARM_KOEO READ_KOEO ARM_KOEO_ALT READ_KOEO_ALT ARM_KOER READ_KOER ARM_LIVE READ_LIVE ARM_LIVE2 READ_LIVE2 ARM_LIVE3 READ_LIVE3 ARM_ALL READ_ALL ARM_CLR READ_CLR ARM_CLEAR_A1 READ_CLEAR_A1 ARM_CLEAR_F4 READ_CLEAR_F4 ARM_OFF READ_OFF ARM_ECU_STATUS READ_ECU_STATUS ARM_PIDMAP READ_PIDMAP ARM_PIDMAP_ALT READ_PIDMAP_ALT ARM_DMRMAP READ_DMRMAP ARM_DMR READ_DMR ARM_BOTH READ_BOTH ARM_CHANGE_BAUD READ_CHANGE_BAUD ARM_DMRMAP_TX READ_DMRMAP_TX ARM_STOP_PID_FLOW READ_STOP_PID_FLOW ARM_PIDMAP_TX READ_PIDMAP_TX ARM_PID_VALUES READ_PID_VALUES ARM_MEM READ_MEM ARM_MEM_OFF0 READ_MEM_OFF0 ARM_MEM_SINGLE READ_MEM_SINGLE ARM_MEM_PARITY READ_MEM_PARITY ARM_PIDMAP_23 READ_PIDMAP_23 ARM_DMR_REG READ_DMR_REG ARM_DMR_RAM0 READ_DMR_RAM0 ARM_DMR_RAM1 READ_DMR_RAM1 ARM_DMR_RAM2 READ_DMR_RAM2 ARM_DMR_RAM3 READ_DMR_RAM3 ARM_PID_SCAN_1 READ_PID_SCAN_1 ARM_PID_SCAN_2 READ_PID_SCAN_2 ARM_PID_SCAN_3 READ_PID_SCAN_3 ARM_PID_SCAN_4 READ_PID_SCAN_4 ARM_PID_SCAN_5 READ_PID_SCAN_5 DE_BENCH RMT_DUMP STOP RESET_IDLE REBOOT"));
     out.println(F("BLE build: Nordic UART transport active. Wi-Fi transport disabled."));
     out.println(F("DCL single-shot reads capture raw RO for 10s: ECU_STATUS=0381 PIDMAP=005E PIDMAP_ALT=004E PIDMAP_23=235E DMRMAP=242E DMR=22C6 BOTH=271E."));
-    out.println(F("Fixed candidates: PIDMAP_TX=4196 5s raw; PID_VALUES=21F6 10s raw; KOEO_ALT=2594; CLEAR_A1=01A1 CLEAR_F4=01F4; CHANGE_BAUD=8174 DMRMAP_TX=42A6 DMR_REG=42A6 DMR_RAM0=42A6 DMR_RAM1=42A6 STOP_PID_FLOW=411E."));
-    out.println(F("MEM profiles: 42F3 then 22D3 + offsets 1..15; MEM_OFF0 adds offset 0 (bench-tested only); MEM_SINGLE sends only 42F3; MEM_PARITY uses 2293. DMR windows load 42A6 and use fixed 60-offset maps with 22C6 qualifiers 00A0, 0820, 10B0. All repeating reads have hard 10s limits."));
+    out.println(F("Fixed candidates: PIDMAP_TX=4196 5s raw; PID_VALUES=21F6 10s raw; PID_SCAN_1..5=4196->21F6 10s raw; KOEO_ALT=2594; CLEAR_A1=01A1 CLEAR_F4=01F4; CHANGE_BAUD=8174 DMRMAP_TX=42A6 DMR_REG=42A6 DMR_RAM0..3=42A6 STOP_PID_FLOW=411E."));
+    out.println(F("MEM profiles: 42F3 then 22D3 + offsets 1..15; MEM_OFF0 adds offset 0 (bench-tested only); MEM_SINGLE sends only 42F3; MEM_PARITY uses 2293. DMR windows load 42A6 and use fixed 60-offset maps with 22C6 qualifiers 00A0, 0820, 10B0, 14F0, 1830. PID_SCAN_1..5 scan PIDs 0x01..0xFF. All repeating discovery reads have hard 10s limits."));
     out.println(F("Candidate semantics are unverified on SME-105. Clear/mode/map/flow profiles can change ECU state; MEM address map and 22D3 vs 2293 parity remain hypotheses."));
     out.println(F("ACTIVE-MASTER: exact 4/4 local TX2_BENCH pass required per boot; READ_* additionally needs matching ARM_* within 15s."));
     out.println(F("No automatic TX; OBSERVE has a separate once-per-boot latch."));
 #else
-    out.println(F("COMMANDS HELLO HELP STATUS PINS TX2_BENCH LISTEN_9600 OBSERVE ARM_A4 READ_A4 ARM_0E READ_0E ARM_KOEO READ_KOEO ARM_KOEO_ALT READ_KOEO_ALT ARM_KOER READ_KOER ARM_LIVE READ_LIVE ARM_LIVE2 READ_LIVE2 ARM_LIVE3 READ_LIVE3 ARM_ALL READ_ALL ARM_CLR READ_CLR ARM_CLEAR_A1 READ_CLEAR_A1 ARM_CLEAR_F4 READ_CLEAR_F4 ARM_OFF READ_OFF ARM_ECU_STATUS READ_ECU_STATUS ARM_PIDMAP READ_PIDMAP ARM_PIDMAP_ALT READ_PIDMAP_ALT ARM_DMRMAP READ_DMRMAP ARM_DMR READ_DMR ARM_BOTH READ_BOTH ARM_CHANGE_BAUD READ_CHANGE_BAUD ARM_DMRMAP_TX READ_DMRMAP_TX ARM_STOP_PID_FLOW READ_STOP_PID_FLOW ARM_PIDMAP_TX READ_PIDMAP_TX ARM_PID_VALUES READ_PID_VALUES ARM_MEM READ_MEM ARM_MEM_OFF0 READ_MEM_OFF0 ARM_MEM_SINGLE READ_MEM_SINGLE ARM_MEM_PARITY READ_MEM_PARITY ARM_PIDMAP_23 READ_PIDMAP_23 ARM_DMR_REG READ_DMR_REG ARM_DMR_RAM0 READ_DMR_RAM0 ARM_DMR_RAM1 READ_DMR_RAM1 DE_BENCH RMT_DUMP STOP RESET_IDLE REBOOT"));
+    out.println(F("COMMANDS HELLO HELP STATUS PINS TX2_BENCH LISTEN_9600 OBSERVE ARM_A4 READ_A4 ARM_0E READ_0E ARM_KOEO READ_KOEO ARM_KOEO_ALT READ_KOEO_ALT ARM_KOER READ_KOER ARM_LIVE READ_LIVE ARM_LIVE2 READ_LIVE2 ARM_LIVE3 READ_LIVE3 ARM_ALL READ_ALL ARM_CLR READ_CLR ARM_CLEAR_A1 READ_CLEAR_A1 ARM_CLEAR_F4 READ_CLEAR_F4 ARM_OFF READ_OFF ARM_ECU_STATUS READ_ECU_STATUS ARM_PIDMAP READ_PIDMAP ARM_PIDMAP_ALT READ_PIDMAP_ALT ARM_DMRMAP READ_DMRMAP ARM_DMR READ_DMR ARM_BOTH READ_BOTH ARM_CHANGE_BAUD READ_CHANGE_BAUD ARM_DMRMAP_TX READ_DMRMAP_TX ARM_STOP_PID_FLOW READ_STOP_PID_FLOW ARM_PIDMAP_TX READ_PIDMAP_TX ARM_PID_VALUES READ_PID_VALUES ARM_MEM READ_MEM ARM_MEM_OFF0 READ_MEM_OFF0 ARM_MEM_SINGLE READ_MEM_SINGLE ARM_MEM_PARITY READ_MEM_PARITY ARM_PIDMAP_23 READ_PIDMAP_23 ARM_DMR_REG READ_DMR_REG ARM_DMR_RAM0 READ_DMR_RAM0 ARM_DMR_RAM1 READ_DMR_RAM1 ARM_DMR_RAM2 READ_DMR_RAM2 ARM_DMR_RAM3 READ_DMR_RAM3 ARM_PID_SCAN_1 READ_PID_SCAN_1 ARM_PID_SCAN_2 READ_PID_SCAN_2 ARM_PID_SCAN_3 READ_PID_SCAN_3 ARM_PID_SCAN_4 READ_PID_SCAN_4 ARM_PID_SCAN_5 READ_PID_SCAN_5 DE_BENCH RMT_DUMP STOP RESET_IDLE REBOOT"));
     out.println(F("DCL single-shot reads capture raw RO for 10s: ECU_STATUS=0381 PIDMAP=005E PIDMAP_ALT=004E PIDMAP_23=235E DMRMAP=242E DMR=22C6 BOTH=271E."));
-    out.println(F("Fixed candidates: PIDMAP_TX=4196 5s raw; PID_VALUES=21F6 10s raw; KOEO_ALT=2594; CLEAR_A1=01A1 CLEAR_F4=01F4; CHANGE_BAUD=8174 DMRMAP_TX=42A6 DMR_REG=42A6 DMR_RAM0=42A6 DMR_RAM1=42A6 STOP_PID_FLOW=411E."));
-    out.println(F("MEM profiles: 42F3 then 22D3 + offsets 1..15; MEM_OFF0 adds offset 0 (bench-tested only); MEM_SINGLE sends only 42F3; MEM_PARITY uses 2293. DMR windows load 42A6 and use fixed 60-offset maps with 22C6 qualifiers 00A0, 0820, 10B0. All repeating reads have hard 10s limits."));
+    out.println(F("Fixed candidates: PIDMAP_TX=4196 5s raw; PID_VALUES=21F6 10s raw; PID_SCAN_1..5=4196->21F6 10s raw; KOEO_ALT=2594; CLEAR_A1=01A1 CLEAR_F4=01F4; CHANGE_BAUD=8174 DMRMAP_TX=42A6 DMR_REG=42A6 DMR_RAM0..3=42A6 STOP_PID_FLOW=411E."));
+    out.println(F("MEM profiles: 42F3 then 22D3 + offsets 1..15; MEM_OFF0 adds offset 0 (bench-tested only); MEM_SINGLE sends only 42F3; MEM_PARITY uses 2293. DMR windows load 42A6 and use fixed 60-offset maps with 22C6 qualifiers 00A0, 0820, 10B0, 14F0, 1830. PID_SCAN_1..5 scan PIDs 0x01..0xFF. All repeating discovery reads have hard 10s limits."));
     out.println(F("Candidate semantics are unverified on SME-105. Clear/mode/map/flow profiles can change ECU state; MEM address map and 22D3 vs 2293 parity remain hypotheses."));
     out.println(F("ACTIVE-MASTER: exact 4/4 local TX2_BENCH pass required per boot; READ_* additionally needs matching ARM_* within 15s."));
     out.println(F("No automatic TX; OBSERVE has a separate once-per-boot latch."));
@@ -4442,6 +4514,13 @@ void runCommand(const char* cmd) {
                           !strcmp(cmd, "ARM_DMR_REG") ? kVariantDmrReg :
                           !strcmp(cmd, "ARM_DMR_RAM0") ? kVariantDmrRam0 :
                           !strcmp(cmd, "ARM_DMR_RAM1") ? kVariantDmrRam1 :
+                          !strcmp(cmd, "ARM_DMR_RAM2") ? kVariantDmrRam2 :
+                          !strcmp(cmd, "ARM_DMR_RAM3") ? kVariantDmrRam3 :
+                          !strcmp(cmd, "ARM_PID_SCAN_1") ? kVariantPidScan1 :
+                          !strcmp(cmd, "ARM_PID_SCAN_2") ? kVariantPidScan2 :
+                          !strcmp(cmd, "ARM_PID_SCAN_3") ? kVariantPidScan3 :
+                          !strcmp(cmd, "ARM_PID_SCAN_4") ? kVariantPidScan4 :
+                          !strcmp(cmd, "ARM_PID_SCAN_5") ? kVariantPidScan5 :
                           !strcmp(cmd, "ARM_A4") ? kVariantA4 :
                           !strcmp(cmd, "ARM_0E") ? kVariant0E :
                           !strcmp(cmd, "ARM_KOEO") ? kVariantKoeo :
@@ -4494,6 +4573,13 @@ void runCommand(const char* cmd) {
   if (!strcmp(cmd, "READ_DMR_REG")) { beginSession(CART_READ, kVariantDmrReg); return; }
   if (!strcmp(cmd, "READ_DMR_RAM0")) { beginSession(CART_READ, kVariantDmrRam0); return; }
   if (!strcmp(cmd, "READ_DMR_RAM1")) { beginSession(CART_READ, kVariantDmrRam1); return; }
+  if (!strcmp(cmd, "READ_DMR_RAM2")) { beginSession(CART_READ, kVariantDmrRam2); return; }
+  if (!strcmp(cmd, "READ_DMR_RAM3")) { beginSession(CART_READ, kVariantDmrRam3); return; }
+  if (!strcmp(cmd, "READ_PID_SCAN_1")) { beginSession(CART_READ, kVariantPidScan1); return; }
+  if (!strcmp(cmd, "READ_PID_SCAN_2")) { beginSession(CART_READ, kVariantPidScan2); return; }
+  if (!strcmp(cmd, "READ_PID_SCAN_3")) { beginSession(CART_READ, kVariantPidScan3); return; }
+  if (!strcmp(cmd, "READ_PID_SCAN_4")) { beginSession(CART_READ, kVariantPidScan4); return; }
+  if (!strcmp(cmd, "READ_PID_SCAN_5")) { beginSession(CART_READ, kVariantPidScan5); return; }
   if (!strcmp(cmd, "READ_A4")) { beginSession(CART_READ, kVariantA4); return; }
   if (!strcmp(cmd, "READ_0E")) { beginSession(CART_READ, kVariant0E); return; }
   if (!strcmp(cmd, "READ_KOEO")) { beginSession(CART_READ, kVariantKoeo); return; }
@@ -4558,7 +4644,7 @@ void setup() {
   gpio_set_direction(GPIO_NUM_18, GPIO_MODE_OUTPUT);
   deOff();
   bootId = esp_random();
-  padEvidence.boot = esp_random();
+  padEvidence.boot = bootId;
   Serial.begin(115200);
 #ifdef SME105_BLE
   if (!out.begin()) {

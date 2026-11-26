@@ -44,6 +44,13 @@ PROFILES = {
     "DMR_REG": (32, "kVariantDmrReg", "42A6", True),
     "DMR_RAM0": (33, "kVariantDmrRam0", "42A6", True),
     "DMR_RAM1": (34, "kVariantDmrRam1", "42A6", True),
+    "PID_SCAN_1": (35, "kVariantPidScan1", "4196", True),
+    "PID_SCAN_2": (36, "kVariantPidScan2", "4196", True),
+    "PID_SCAN_3": (37, "kVariantPidScan3", "4196", True),
+    "PID_SCAN_4": (38, "kVariantPidScan4", "4196", True),
+    "PID_SCAN_5": (39, "kVariantPidScan5", "4196", True),
+    "DMR_RAM2": (40, "kVariantDmrRam2", "42A6", True),
+    "DMR_RAM3": (41, "kVariantDmrRam3", "42A6", True),
 }
 
 
@@ -104,7 +111,7 @@ class FirmwareProfileTests(unittest.TestCase):
         # IDs 3 and 4 are not CART_READ profiles; LISTEN/OBSERVE use separate
         # kinds under CART_PASSIVE. New profiles extend the stable ID table.
         self.assertEqual({profile[0] for profile in PROFILES.values()},
-                         (set(range(35)) - {3, 4, 30}))
+                         (set(range(42)) - {3, 4, 30}))
         for name, (variant_id, variant, _word, _repeating) in PROFILES.items():
             with self.subTest(profile=name):
                 self.assertRegex(SOURCE, rf"\b{variant}\s*=\s*{variant_id}\b")
@@ -191,7 +198,7 @@ class FirmwareProfileTests(unittest.TestCase):
         self.assertIn("index == 0 && variant == kVariantMemOff0 && memMapFrame(index)", SOURCE)
         self.assertIn("offsetWord(0).first == 0x00 && offsetWord(0).second == 0xA0", SOURCE)
         self.assertIn("isMemMapVariant(variant) ? offsetWord(frame)", SOURCE)
-        self.assertIn("(isMemVariant(variant) || isDmrWindowVariant(variant)) ? kMemCaptureMs", SOURCE)
+        self.assertIn("(isMemVariant(variant) || isDmrWindowVariant(variant) || isPidScanVariant(variant)) ? kMemCaptureMs", SOURCE)
         self.assertIn("kMemCaptureMs = 10000", SOURCE)
         self.assertIn("repeatDps && !isMemVariant(variant)", SOURCE)
         active_loop = SOURCE[SOURCE.index("void pollActive()"):SOURCE.index("void reportEnd()")]
@@ -200,7 +207,7 @@ class FirmwareProfileTests(unittest.TestCase):
         self.assertIn("!isRepeating(kVariantMemSingle)", SOURCE)
 
     def test_mem_off0_is_explicitly_bench_tested_and_preserves_current_version(self) -> None:
-        self.assertIn("kUsbInstalledBuildVersion = 32", SOURCE)
+        self.assertIn("kUsbInstalledBuildVersion = 33", SOURCE)
         self.assertRegex(SOURCE, r"\bkVariantMemOff0\s*=\s*27\b")
         self.assertEqual(SOURCE.count("MEM_OFF0 adds offset 0 (bench-tested only)"), 2)
 
@@ -395,7 +402,7 @@ class MemMapSyntheticTests(unittest.TestCase):
             r"constexpr uint32_t kUsbInstalledBuildVersion = (\d+)", SOURCE
         )
         self.assertIsNotNone(installed_version)
-        self.assertEqual(f"fw={installed_version.group(1)}", "fw=32")
+        self.assertEqual(f"fw={installed_version.group(1)}", "fw=33")
         self.assertIn('F(" profile=BLE")', status)
         self.assertIn('F(" profile=WIFI")', status)
         self.assertIn('F(" ble_auth=")', status)
@@ -413,11 +420,34 @@ class MemMapSyntheticTests(unittest.TestCase):
     def test_help_lists_every_new_profile_for_usb_and_ble(self) -> None:
         help_body = SOURCE[SOURCE.index('if (!strcmp(cmd, "HELP"))'):
                            SOURCE.index('if (!strcmp(cmd, "STATUS"))')]
-        for name in ("PIDMAP_TX", "PID_VALUES", "MEM_OFF0", "MEM_SINGLE", "MEM_PARITY"):
+        for name in (
+            "PIDMAP_TX", "PID_VALUES", "MEM_OFF0", "MEM_SINGLE", "MEM_PARITY",
+            "DMR_RAM2", "DMR_RAM3", "PID_SCAN_1", "PID_SCAN_2", "PID_SCAN_3",
+            "PID_SCAN_4", "PID_SCAN_5",
+        ):
             for prefix in ("ARM", "READ"):
                 command = f"{prefix}_{name}"
                 with self.subTest(command=command):
                     self.assertEqual(help_body.count(command), 2)
+
+    def test_v33_pid_scans_dmr_windows_boot_id_and_session_resets(self) -> None:
+        pid_scan_h = (ROOT / "firmware/sme105_usb_bridge/pid_scan_map.h").read_text()
+        self.assertIn("pidScanPid(0, 1, 0) == 0x01", pid_scan_h)
+        self.assertIn("pidScanPid(4, 4, 2) == 0xFF", pid_scan_h)
+        self.assertIn("pidScanPid(4, 4, 3) == 0x00", pid_scan_h)
+        dmr_h = (ROOT / "firmware/sme105_usb_bridge/dmr_map.h").read_text()
+        self.assertIn("profile == 3 ? 0x14", dmr_h)
+        self.assertIn("profile == 4 ? 0x18", dmr_h)
+        self.assertIn("padEvidence.boot = bootId;", SOURCE)
+        self.assertIn('out.print(F(" boot_id=")); printHex32(out, record.boot);', SOURCE)
+        begin_session = source_function("void beginSession(Stage target, uint8_t kind)")
+        for reset in ("rxTotal = lostRx = uartErr = 0;", "dpsBlocks = 0;",
+                      "pidWordsStarted = pidWordsVerified = 0;",
+                      "repeatDps = stopAtBlock = frameLocked = false;"):
+            self.assertIn(reset, begin_session)
+        self.assertIn("EVENT pid_scan_map profile=%s sent=%u verified=%u pids=%u", SOURCE)
+        self.assertIn("!isLiveVariant(kVariantPidScan1)", SOURCE)
+        self.assertIn("!isLiveVariant(kVariantPidScan5)", SOURCE)
 
 
 if __name__ == "__main__":

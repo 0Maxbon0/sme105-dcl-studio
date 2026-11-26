@@ -95,6 +95,44 @@ class DecodeLivePidsTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(dl.decode(cap, None), 1)
 
+    def test_modern_rxb_seq_start_and_all_mode_decode(self) -> None:
+        lines = [
+            "EVENT read_armed variant=ALL valid_ms=15000 no_tx_yet=1",
+            "EVENT session=READ_CANDIDATE epoch=1 boot_id=6C1B2819 session_id=8C0B13F8",
+        ]
+        t = 1_000_000
+        seq = 1
+        for mode in (0x41, 0x21):
+            for frame in range(16):
+                slots = {1: word((frame << 8) | 0xF8)}
+                if frame == 4:
+                    slots[2] = word(0x600 | mode)
+                if mode == 0x21 and frame > 0:
+                    for col, pid in enumerate(dl.ALL_LIVE_MAP[frame]):
+                        if pid:
+                            slots[3 + col] = word(200 if pid == 0x01 else 80)
+                batch_bytes = [0, 0]
+                batch_dt = [0, 1040]
+                for slot in sorted(slots):
+                    b0, b1 = slots[slot]
+                    off = slot * 2500
+                    batch_bytes.extend((b0, b1))
+                    batch_dt.extend((off, off + 1040))
+                hex_data = "".join(f"{b:02X}" for b in batch_bytes)
+                dt_str = ",".join(str(d) for d in batch_dt)
+                lines.append(f"RXB t_us={t} seq_start={seq} data={hex_data} dt={dt_str}")
+                seq += len(batch_bytes)
+                t += 22_500
+        lines.append("END reason=16")
+        with tempfile.TemporaryDirectory() as tmp:
+            cap = Path(tmp) / "all_seq.txt"
+            cap.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(dl.decode(cap, None), 0)
+        self.assertIn("0 parity rejects", out.getvalue())
+        self.assertIn("N        rpm       1       800", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

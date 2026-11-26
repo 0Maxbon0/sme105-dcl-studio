@@ -27,10 +27,11 @@ PROFILE_ALIASES = {
     "ALL": "ALL",
     "MEM_PARITY": "MEM_PARITY", "MEM_OFF0": "MEM_OFF0", "MEM_SINGLE": "MEM_SINGLE", "MEM": "MEM",
     "DMR_REG": "DMR_REG", "DMR_RAM0": "DMR_RAM0", "DMR_RAM1": "DMR_RAM1",
+    "DMR_RAM2": "DMR_RAM2", "DMR_RAM3": "DMR_RAM3",
     "DMRMAP_TX": "DMRMAP_TX", "DMRMAP": "DMRMAP", "DMR_VALUES": "DMR", "DMR": "DMR",
     "BOTH": "BOTH", "PIDMAP_23": "PIDMAP_23", "PIDMAP_ALT": "PIDMAP_ALT", "PIDMAP": "PIDMAP",
 }
-PROFILE_TOKEN = re.compile(r"(?<![A-Z0-9_])(ALL|MEM_PARITY|MEM_OFF0|MEM_SINGLE|MEM|DMR_REG|DMR_RAM0|DMR_RAM1|DMRMAP_TX|DMRMAP|DMR_VALUES|DMR|BOTH|PIDMAP_23|PIDMAP_ALT|PIDMAP)(?![A-Z0-9_])", re.I)
+PROFILE_TOKEN = re.compile(r"(?<![A-Z0-9_])(ALL|MEM_PARITY|MEM_OFF0|MEM_SINGLE|MEM|DMR_REG|DMR_RAM0|DMR_RAM1|DMR_RAM2|DMR_RAM3|DMRMAP_TX|DMRMAP|DMR_VALUES|DMR|BOTH|PIDMAP_23|PIDMAP_ALT|PIDMAP)(?![A-Z0-9_])", re.I)
 RECONSTRUCT = r"""
 import { parseRawTranscript } from './app/js/frame-inspector.js';
 import { readFileSync } from 'node:fs';
@@ -39,7 +40,7 @@ const rows=JSON.parse(input);
 for (const row of rows) {
   try {
     const parsed=parseRawTranscript(row.text);
-    const frames=parsed.frames.map(f=>({frameId:f.frameId,t_us:f.t_us,words:(f.words||[]).map(w=>({slot:w.slot,firstByte:w.firstByte,secondByte:w.secondByte,rawBytes:w.rawBytes}))}));
+    const frames=parsed.frames.map(f=>({frameId:f.frameId,t_us:f.t_us,words:(f.words||[]).map(w=>({slot:w.slot,t_us:w.t_us,firstByte:w.firstByte,secondByte:w.secondByte,rawBytes:w.rawBytes}))}));
     process.stdout.write(JSON.stringify({ok:true,frames,byteCount:parsed.stats.rxByteCount})+'\n');
   } catch (e) { process.stdout.write(JSON.stringify({ok:false,error:String(e?.message||e)})+'\n'); }
 }

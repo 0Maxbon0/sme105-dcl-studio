@@ -35,7 +35,10 @@ COMMANDS = (
     "REQUEST_CLR", "REQUEST_OFF",
     "REQUEST_ECU_STATUS", "REQUEST_PIDMAP", "REQUEST_PIDMAP_ALT", "REQUEST_PIDMAP_23",
     "REQUEST_DMRMAP", "REQUEST_DMRMAP_TX", "REQUEST_DMR", "REQUEST_DMR_REG",
-    "REQUEST_DMR_RAM0", "REQUEST_DMR_RAM1", "REQUEST_BOTH", "REQUEST_PIDMAP_TX",
+    "REQUEST_DMR_RAM0", "REQUEST_DMR_RAM1", "REQUEST_DMR_RAM2", "REQUEST_DMR_RAM3",
+    "REQUEST_PID_SCAN_1", "REQUEST_PID_SCAN_2", "REQUEST_PID_SCAN_3",
+    "REQUEST_PID_SCAN_4", "REQUEST_PID_SCAN_5",
+    "REQUEST_BOTH", "REQUEST_PIDMAP_TX",
     "REQUEST_PID_VALUES", "REQUEST_MEM", "REQUEST_MEM_OFF0", "REQUEST_MEM_SINGLE",
     "REQUEST_MEM_PARITY", "REQUEST_KOEO_ALT", "REQUEST_CLEAR_A1", "REQUEST_CLEAR_F4",
     "REQUEST_CHANGE_BAUD", "REQUEST_STOP_PID_FLOW",
@@ -48,7 +51,10 @@ CAR_TRANSMIT = frozenset((
     "REQUEST_CLR", "REQUEST_OFF",
     "REQUEST_ECU_STATUS", "REQUEST_PIDMAP", "REQUEST_PIDMAP_ALT", "REQUEST_PIDMAP_23",
     "REQUEST_DMRMAP", "REQUEST_DMRMAP_TX", "REQUEST_DMR", "REQUEST_DMR_REG",
-    "REQUEST_DMR_RAM0", "REQUEST_DMR_RAM1", "REQUEST_BOTH", "REQUEST_PIDMAP_TX",
+    "REQUEST_DMR_RAM0", "REQUEST_DMR_RAM1", "REQUEST_DMR_RAM2", "REQUEST_DMR_RAM3",
+    "REQUEST_PID_SCAN_1", "REQUEST_PID_SCAN_2", "REQUEST_PID_SCAN_3",
+    "REQUEST_PID_SCAN_4", "REQUEST_PID_SCAN_5",
+    "REQUEST_BOTH", "REQUEST_PIDMAP_TX",
     "REQUEST_PID_VALUES", "REQUEST_MEM", "REQUEST_MEM_OFF0", "REQUEST_MEM_SINGLE",
     "REQUEST_MEM_PARITY", "REQUEST_KOEO_ALT", "REQUEST_CLEAR_A1", "REQUEST_CLEAR_F4",
     "REQUEST_CHANGE_BAUD", "REQUEST_STOP_PID_FLOW",
@@ -64,6 +70,10 @@ WIRE_COMMANDS = frozenset((
     "ARM_DMRMAP", "READ_DMRMAP", "ARM_DMRMAP_TX", "READ_DMRMAP_TX",
     "ARM_DMR", "READ_DMR", "ARM_DMR_REG", "READ_DMR_REG",
     "ARM_DMR_RAM0", "READ_DMR_RAM0", "ARM_DMR_RAM1", "READ_DMR_RAM1",
+    "ARM_DMR_RAM2", "READ_DMR_RAM2", "ARM_DMR_RAM3", "READ_DMR_RAM3",
+    "ARM_PID_SCAN_1", "READ_PID_SCAN_1", "ARM_PID_SCAN_2", "READ_PID_SCAN_2",
+    "ARM_PID_SCAN_3", "READ_PID_SCAN_3", "ARM_PID_SCAN_4", "READ_PID_SCAN_4",
+    "ARM_PID_SCAN_5", "READ_PID_SCAN_5",
     "ARM_BOTH", "READ_BOTH", "ARM_PIDMAP_TX", "READ_PIDMAP_TX",
     "ARM_PID_VALUES", "READ_PID_VALUES", "ARM_MEM", "READ_MEM",
     "ARM_MEM_OFF0", "READ_MEM_OFF0", "ARM_MEM_SINGLE", "READ_MEM_SINGLE",
@@ -100,6 +110,13 @@ REQUEST_WORDS = {
     "DMR_REG": ("01B0", "FF5F", "42A6", "00A0"),
     "DMR_RAM0": ("01B0", "FF5F", "42A6", "00A0"),
     "DMR_RAM1": ("01B0", "FF5F", "42A6", "00A0"),
+    "DMR_RAM2": ("01B0", "FF5F", "42A6", "00A0"),
+    "DMR_RAM3": ("01B0", "FF5F", "42A6", "00A0"),
+    "PID_SCAN_1": ("01B0", "FF5F", "4196", "00A0"),
+    "PID_SCAN_2": ("01B0", "FF5F", "4196", "00A0"),
+    "PID_SCAN_3": ("01B0", "FF5F", "4196", "00A0"),
+    "PID_SCAN_4": ("01B0", "FF5F", "4196", "00A0"),
+    "PID_SCAN_5": ("01B0", "FF5F", "4196", "00A0"),
     "MEM": ("01B0", "FF5F", "42F3", "00A0"),
     "MEM_OFF0": ("01B0", "FF5F", "42F3", "00A0"),
     "MEM_SINGLE": ("01B0", "FF5F", "42F3", "00A0"),
@@ -175,6 +192,16 @@ def uint_field(fields: dict[bytes, bytes], key: bytes, maximum: int = 0xffffffff
     return int(value)
 
 
+def boot_id_field(fields: dict[bytes, bytes], key: bytes = b"boot_id") -> bytes:
+    """Validate boot_id as either 8-char uppercase hex (v33+) or decimal uint32 (v24..v32)."""
+    value = fields.get(key, b"")
+    if re.fullmatch(rb"[0-9A-F]{8}", value):
+        return value
+    if re.fullmatch(rb"[0-9]{1,10}", value) and int(value) <= 0xffffffff:
+        return value
+    raise BridgeError("missing/invalid evidence boot_id: " + key.decode())
+
+
 class SessionWitness:
     """Single session TX provenance, separate from its actual termination reason.
 
@@ -196,7 +223,7 @@ class SessionWitness:
         self.started = False
         self.ended = False
         self.kind: bytes | None = None
-        self.identity: tuple[int, int] | None = None
+        self.identity: tuple[int, bytes] | None = None
         self.pads: dict[int, dict[bytes, bytes]] = {}
         self.last_end: dict[bytes, bytes] | None = None
         self.witness_status = "LEGACY_UNVERIFIED"
@@ -213,10 +240,14 @@ class SessionWitness:
             expected = {b"session", b"epoch", b"boot_id"}
             if self.kind == b"OFFLINE_JOIN":
                 expected.add(b"no_handshake")
+            if b"session_id" in fields:
+                if not re.fullmatch(rb"[0-9A-F]{8}", fields[b"session_id"]):
+                    raise BridgeError("invalid session_id")
+                expected.add(b"session_id")
             if (set(fields) != expected or
                     (self.kind == b"OFFLINE_JOIN" and fields.get(b"no_handshake") != b"1")):
                 raise BridgeError("incomplete versioned session identity")
-            self.identity = (uint_field(fields, b"epoch"), uint_field(fields, b"boot_id"))
+            self.identity = (uint_field(fields, b"epoch"), boot_id_field(fields, b"boot_id"))
         self.started = True
 
     def pad(self, line: bytes) -> None:
@@ -243,7 +274,7 @@ class SessionWitness:
         if not 0 < elapsed < 1000000:
             raise BridgeError("invalid GPIO17 pad completion timestamps")
         if self.versioned:
-            identity = (uint_field(fields, b"epoch"), uint_field(fields, b"boot_id"))
+            identity = (uint_field(fields, b"epoch"), boot_id_field(fields, b"boot_id"))
             if (fields[b"evidence"] != b"2" or not self.identity or identity != self.identity or
                     uint_field(fields, b"tx_seq") != slot + 1 or uint_field(fields, b"block") != 0 or fields[b"complete"] != b"1"):
                 raise BridgeError("foreign/incomplete GPIO17 pad provenance")
@@ -271,7 +302,7 @@ class SessionWitness:
             if self.versioned:
                 started, verified = uint_field(fields, b"witness_started"), uint_field(fields, b"witness_verified")
                 if (fields[b"evidence"] != b"2" or not self.identity or
-                        (uint_field(fields, b"epoch"), uint_field(fields, b"boot_id")) != self.identity or
+                        (uint_field(fields, b"epoch"), boot_id_field(fields, b"boot_id")) != self.identity or
                         started != verified or started < 4 or
                         any(set(p) != self.PAD_BASE | self.PAD_VERSION for p in self.pads.values())):
                     raise BridgeError("missing/inconsistent cumulative session witness")
@@ -282,7 +313,7 @@ class SessionWitness:
             # v24 passive sessions have no active-read witness to certify.
             if fields[b"evidence"] != b"2" or uint_field(fields, b"witness_started") or uint_field(fields, b"witness_verified"):
                 raise BridgeError("unexpected passive cumulative witness")
-            uint_field(fields, b"epoch"); uint_field(fields, b"boot_id")
+            uint_field(fields, b"epoch"); boot_id_field(fields, b"boot_id")
         self.ended = True
         return fields
 
@@ -1173,7 +1204,9 @@ def menu(display: Callable[[str], None] = print) -> None:
             "REQUEST_A4 | REQUEST_0E | REQUEST_KOEO | REQUEST_KOER | REQUEST_LIVE | "
             "REQUEST_LIVE2 | REQUEST_LIVE3 | REQUEST_ALL | REQUEST_CLR | "
             "REQUEST_OFF | REQUEST_ECU_STATUS | REQUEST_PIDMAP | REQUEST_DMRMAP | "
-            "REQUEST_DMR | REQUEST_DMR_REG | REQUEST_DMR_RAM0 | REQUEST_DMR_RAM1 | REQUEST_BOTH | "
+            "REQUEST_DMR | REQUEST_DMR_REG | REQUEST_DMR_RAM0 | REQUEST_DMR_RAM1 | "
+            "REQUEST_DMR_RAM2 | REQUEST_DMR_RAM3 | REQUEST_PID_SCAN_1 | REQUEST_PID_SCAN_2 | "
+            "REQUEST_PID_SCAN_3 | REQUEST_PID_SCAN_4 | REQUEST_PID_SCAN_5 | REQUEST_BOTH | "
             "REQUEST_PIDMAP_ALT | REQUEST_PIDMAP_23 | REQUEST_PIDMAP_TX | REQUEST_PID_VALUES | "
             "REQUEST_DMRMAP_TX | REQUEST_MEM | REQUEST_MEM_OFF0 | REQUEST_MEM_SINGLE | REQUEST_MEM_PARITY | "
             "REQUEST_KOEO_ALT | REQUEST_CLEAR_A1 | REQUEST_CLEAR_F4 | REQUEST_CHANGE_BAUD | "

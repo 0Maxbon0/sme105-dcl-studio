@@ -826,7 +826,9 @@ class BridgeTerminalTests(unittest.TestCase):
     def test_all_firmware_v32_named_profiles_are_cli_and_wire_reachable(self):
         names = ("ECU_STATUS", "PIDMAP", "PIDMAP_ALT", "PIDMAP_23", "PIDMAP_TX",
                  "PID_VALUES", "DMRMAP", "DMRMAP_TX", "DMR", "BOTH", "DMR_REG",
-                 "DMR_RAM0", "DMR_RAM1", "MEM_OFF0", "MEM_SINGLE", "MEM_PARITY",
+                 "DMR_RAM0", "DMR_RAM1", "DMR_RAM2", "DMR_RAM3",
+                 "PID_SCAN_1", "PID_SCAN_2", "PID_SCAN_3", "PID_SCAN_4", "PID_SCAN_5",
+                 "MEM_OFF0", "MEM_SINGLE", "MEM_PARITY",
                  "KOEO_ALT", "CLEAR_A1", "CLEAR_F4", "CHANGE_BAUD", "STOP_PID_FLOW", "MEM")
         for name in names:
             with self.subTest(profile=name):
@@ -966,6 +968,31 @@ class V24WitnessTests(unittest.TestCase):
                 self.assertEqual(port.writes.count(b"READ_A4\n"), 1)
             finally:
                 client.close()
+
+    def test_v33_hex_boot_id_and_session_id_provenance_accepted(self):
+        start = b"EVENT session=READ_CANDIDATE epoch=1 boot_id=6C1B2819 session_id=8C0B13F8"
+        pads = tuple(
+            f"TX_PAD slot={slot} expected={word} observed={word} tx_us={1000 + slot * 3000} "
+            f"done_us={3000 + slot * 3000} match=1 evidence=2 epoch=1 boot_id=6C1B2819 "
+            f"tx_seq={slot + 1} block=0 complete=1".encode()
+            for slot, word in enumerate(("01B0", "FF5F", "4196", "00A0"))
+        )
+        end = (
+            b"END reason=16 ro_bytes=0 ro_lost=0 uart_errors=0 evidence=2 epoch=1 "
+            b"boot_id=6C1B2819 witness_started=64 witness_verified=64 pad_verified=4 "
+            b"words_started=4 ecu_verified=0 dtc_verified=0 DE=LOW"
+        )
+        w = bridge.SessionWitness("PID_SCAN_1", require_versioned=True)
+        w.start(start)
+        for line in pads:
+            w.pad(line)
+        parsed = w.end(end, 0)
+        self.assertEqual(w.witness_status, "SESSION_BOUND")
+        self.assertEqual(parsed[b"boot_id"], b"6C1B2819")
+        with self.assertRaises(bridge.BridgeError):
+            bad = bridge.SessionWitness("PID_SCAN_1", require_versioned=True)
+            bad.start(start)
+            bad.pad(pads[0].replace(b"boot_id=6C1B2819", b"boot_id=6C1B281A"))
 
     @unittest.skipUnless(__import__('os').environ.get('SME105_EVIDENCE_DIR'), 'private archive not configured')
     def test_archived_complete_raw_rx_batch_replay_unchanged(self):

@@ -487,6 +487,13 @@ witness. Names identify experimental wire profiles, not confirmed ECU support.
 | 32 | `ARM_DMR_REG` / `READ_DMR_REG` | `42A6` map load; offsets `10..4B` (4/frame, frames 1..15); then `22C6 00A0`, base `0000`; hard 10s. |
 | 33 | `ARM_DMR_RAM0` / `READ_DMR_RAM0` | `42A6` map load; offsets `01..3C`; then `22C6 0820`, base `0080`; hard 10s. |
 | 34 | `ARM_DMR_RAM1` / `READ_DMR_RAM1` | `42A6` map load; offsets `01..3C`; then `22C6 10B0`, base `0100`; hard 10s. |
+| 35 | `ARM_PID_SCAN_1` / `READ_PID_SCAN_1` | `4196` map load; PIDs `01..3C` (60 PIDs, 4/frame, frames 1..15); then `21F6`, `RXB`; hard 10s. |
+| 36 | `ARM_PID_SCAN_2` / `READ_PID_SCAN_2` | `4196` map load; PIDs `3D..78` (60 PIDs, 4/frame, frames 1..15); then `21F6`, `RXB`; hard 10s. |
+| 37 | `ARM_PID_SCAN_3` / `READ_PID_SCAN_3` | `4196` map load; PIDs `79..B4` (60 PIDs, 4/frame, frames 1..15); then `21F6`, `RXB`; hard 10s. |
+| 38 | `ARM_PID_SCAN_4` / `READ_PID_SCAN_4` | `4196` map load; PIDs `B5..F0` (60 PIDs, 4/frame, frames 1..15); then `21F6`, `RXB`; hard 10s. |
+| 39 | `ARM_PID_SCAN_5` / `READ_PID_SCAN_5` | `4196` map load; PIDs `F1..FF` (15 PIDs, frames 1..4, `00` skipped); then `21F6`, `RXB`; hard 10s. |
+| 40 | `ARM_DMR_RAM2` / `READ_DMR_RAM2` | `42A6` map load; offsets `01..3C`; then `22C6 14F0`, base `0140`; hard 10s. |
+| 41 | `ARM_DMR_RAM3` / `READ_DMR_RAM3` | `42A6` map load; offsets `01..3C`; then `22C6 1830`, base `0180`; hard 10s. |
 
 All four MEM profiles use the normal bounded CART session and raw `RX`/`RXB`
 capture. `MEM` tests the published `22D3` continuation and offsets 1–15;
@@ -667,4 +674,6 @@ and all existing captures remain unmodified by this directory.
 
 `DMR_REG`, `DMR_RAM0`, and `DMR_RAM1` reuse the verified multi-column extra-word ISR path: frame 0 is skipped, each map offset gets an individual DE gate and GPIO17 pad witness, and four columns are scheduled at 2.5ms spacing in frames 1..15. Every DMR window stops at the fixed 10-second capture limit without a live-data extension. The map bytes are compile-time fixed; there is no host-supplied DCL payload.
 
-`PIDMAP_23` sends the corrected mode word `23 5E` (vertical parity checked at compile time). The older `PIDMAP` literal `00 5E` remains unchanged as its separate historical candidate.
+### v33 read-only PID discovery scans & expanded DMR RAM/KAM windows
+
+`PID_SCAN_1..5` (variant IDs `35..39`) perform fixed read-only `4196→21F6` discovery scans over all PIDs `0x01..0xFF` (four columns per frame across frames `1..15`, compact `RXB` output, hard 10-second timeout, `!isLiveVariant`). `PID_SCAN_5` loads only the 15 PIDs `0xF1..0xFF` in frames `1..4` and skips trailing `0x00` slots cleanly. `DMR_RAM2` (`40`, qualifier `14F0`, base `0140`) and `DMR_RAM3` (`41`, qualifier `1830`, base `0180`) extend the fixed 60-offset DMR window family. `boot_id` is now unified across `EVENT session=`, `TX_PAD`, `END`, and `RESUME` as 8-character uppercase hex, and `beginSession()` clears per-session RX/DPS counters prior to handshake.
