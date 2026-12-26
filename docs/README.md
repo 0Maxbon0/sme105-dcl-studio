@@ -8,7 +8,7 @@ Start here for the current **`EscortScope 2.13.0` (Android `versionCode 47`)** +
 |---|---|
 | [Main README](../README.md) | Project overview, screenshots, architecture & wiring diagrams, firmware `v40` modes, and quick start |
 | [Architecture](ARCHITECTURE.md) | Layered system design, session sequence diagram, CART 45-slot refresh budget, and trust boundaries |
-| [Hardware & Wiring Guide](HARDWARE_GUIDE.md) | Assembled ESP32 + BSS138 + MAX487 BOM, exact pin-to-pin wiring diagram, DLC pinout, and PCB R1 concept |
+| [Hardware & Wiring Guide](HARDWARE_GUIDE.md) | Assembled ESP32 + MAX487 + 3×10kΩ divider BOM, exact pin-to-pin wiring diagram, DLC pinout, and PCB R1 concept |
 | [Firmware v40 Reference](../firmware/sme105_usb_bridge/README.md) | ESP32 bridge protocol, BLE/Wi-Fi profiles, `ALL` (29 ch · 5.6 Hz) & `SMART` (20 Hz) maps, safety gates |
 | [Code Walkthrough](CODE_WALKTHROUGH.md) | JavaScript, native Android, C++ firmware, and Python module map |
 | [Developer Setup](DEVELOPER_SETUP.md) | Local build, test, Capacitor sync, and PlatformIO instructions |

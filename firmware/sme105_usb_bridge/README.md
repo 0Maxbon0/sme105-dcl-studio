@@ -36,7 +36,7 @@ This is a local pad witness, **not** independent A/B or ECU-ownership proof.
 
 - USB CDC/serial: **115200 8N1**, ASCII commands terminated by newline; raw
   decoded RO byte stream is ASCII hex records with monotonic MCU microseconds.
-- ESP32 **GPIO16** ← MAX487 RO (through existing BSS138 translator) → UART1 RX.
+- ESP32 **GPIO16** ← MAX487 RO (through passive `10 kΩ / 20 kΩ` voltage divider built from 3 × 10 kΩ resistors, `5 V → 3.33 V`, replacing the earlier BSS138 module) → UART1 RX.
 - ESP32 **GPIO17** → MAX487 DI, via UART2 TX; same GPIO17 fed to UART2 RX
   input matrix for an independent decoded *local-pad* loopback.
 - ESP32 **GPIO18** → MAX487 DE, with the installed external 10k pulldown;

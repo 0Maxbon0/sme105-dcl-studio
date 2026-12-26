@@ -54,10 +54,10 @@ flowchart LR
     end
 
     subgraph Interface["Electrical Interface (5V RS-485)"]
-        LVL["BSS138 4-ch Level Shifter\n5V RO → 3.3V GPIO16"]
+        DIV["3 × 10kΩ Voltage Divider\n10kΩ top / 20kΩ (10k+10k) to GND\n5V RO → 3.33V GPIO16"]
         MAX["MAX487 Transceiver (5V)\n/RE tied to GND\nDE ← GPIO18 · DI ← GPIO17"]
-        UART <--> LVL
-        LVL <--> MAX
+        UART <--> DIV
+        DIV <--> MAX
     end
 
     subgraph Car["1998 Ford Escort Mk6 1.6 16v Zetec-E"]
@@ -80,8 +80,8 @@ The active vehicle-tested bridge is a compact hand-wired interface built from st
 |---|---|---|
 | 1 | **ESP32 DevKit** (`ESP32-D0WD-V3`, CP2102 USB-UART, 4 MB Flash) | Runs firmware `v40` (`esp32dev_ble`), microsecond DCL timing, CART frame framing, BLE GATT NUS transport, and USB provisioning |
 | 2 | **MAX487** 5 V RS-485 Half-Duplex Transceiver breakout | Interfaces ESP32 UART with Ford's differential DCL bus (manual `DE` / `/RE` control — **never** use auto-direction XY-K485 for active master TX) |
-| 3 | **BSS138 4-Channel Logic-Level Converter** (5 V ↔ 3.3 V) | Protects ESP32 `GPIO16` (`3.3 V` max) from MAX487 `5 V` `RO` output |
-| 4 | **10 kΩ External Pull-Down Resistor** on `DE` | Guarantees `MAX487 DE = LOW` (receive-only) during power-up, brownout, and ESP32 reset before firmware boots |
+| 3 | **3 × 10 kΩ Resistors** (`10 kΩ` / `20 kΩ` voltage divider) | Passive `5 V → 3.33 V` level shifter (`10 kΩ` series from `RO` to `GPIO16`, two `10 kΩ` in series = `20 kΩ` from `GPIO16` to `GND`; replaced earlier BSS138 module) |
+| 4 | **1 × 10 kΩ External Pull-Down Resistor** on `DE` | Guarantees `MAX487 DE = LOW` (receive-only) during power-up, brownout, and ESP32 reset before firmware boots (**4 × 10 kΩ total** on the breadboard) |
 | 5 | **5 V Regulated USB Power** (separate USB supply / phone power bank) | Powers ESP32 (`VIN`/`USB`) and MAX487 (`5 V`) without tapping unfused vehicle battery pin 16 |
 | 6 | **16-pin Ford OBD-style Diagnostic Connector / Test Leads** | Connects to Ford DCL differential pair (**Pins 3 & 11**) and Signal Ground (**Pins 4/5**) |
 
@@ -93,14 +93,13 @@ flowchart LR
         G16["GPIO16 (UART1 RX)"]
         G17["GPIO17 (UART2 TX + Pad Witness)"]
         G18["GPIO18 (DE Control)"]
-        V33["3.3V"]
         V5["5V / VIN"]
         EGND["GND"]
     end
 
-    subgraph SHIFTER["BSS138 Level Shifter"]
-        LV["LV (3.3V) / LV1"]
-        HV["HV (5V) / HV1"]
+    subgraph DIVIDER["RO Voltage Divider (3 × 10kΩ)"]
+        RTOP["10kΩ (RO → GPIO16)"]
+        RBOT["10kΩ + 10kΩ = 20kΩ (GPIO16 → GND)"]
     end
 
     subgraph M487["MAX487 (5V RS-485)"]
@@ -119,11 +118,10 @@ flowchart LR
         P16["Pin 16 · +12V (NOT tapped)"]
     end
 
-    RO --> HV --> LV --> G16
+    RO --> RTOP --> G16
+    G16 --- RBOT --- EGND
     G17 --> DI
     G18 --> DE
-    V33 --> LV
-    V5 --> HV
     V5 --> M487
     EGND --- RE
     EGND --- P45
@@ -133,11 +131,11 @@ flowchart LR
 
 | ESP32 Pin | Signal | Connects To | Electrical Notes |
 |---|---|---|---|
-| **GPIO16** | `UART1 RX` | `MAX487 RO` via **BSS138 5 V → 3.3 V** | Never wire 5 V `RO` directly to ESP32 GPIO |
+| **GPIO16** | `UART1 RX` | `MAX487 RO` via **3 × 10 kΩ divider** (`10 kΩ` top / `20 kΩ` bottom → `3.33 V`) | Never wire 5 V `RO` directly to ESP32 GPIO |
 | **GPIO17** | `UART2 TX` + `UART2 RX` (internal matrix loopback) | `MAX487 DI` | Hardware pad witness verifies every transmitted DCL word (`TX_PAD`) |
 | **GPIO18** | Driver Enable (`DE`) | `MAX487 DE` + **10 kΩ pull-down to GND** | Held `LOW` at idle/reset; RMT-timed transmit window only |
-| **GND** | Common Reference | `MAX487 /RE`, `MAX487 GND`, `BSS138 GND`, DLC Pins 4/5 | `/RE` tied LOW so receiver listens continuously (echo + ECU replies) |
-| **5 V / 3.3 V** | Supply Rails | `MAX487 VCC` (5 V), `BSS138 HV` (5 V) & `LV` (3.3 V) | Powered via regulated USB 5 V (Pin 16 battery is **not** tapped) |
+| **GND** | Common Reference | `MAX487 /RE`, `MAX487 GND`, divider bottom (`20 kΩ`), `DE` pull-down, DLC Pins 4/5 | `/RE` tied LOW so receiver listens continuously (echo + ECU replies) |
+| **5 V (`VIN`)** | Supply Rail | `MAX487 VCC` (5 V) | Powered via regulated USB 5 V (no `3.3 V` breadboard wire needed; Pin 16 battery is **not** tapped) |
 
 See [full Hardware & Wiring Guide](docs/HARDWARE_GUIDE.md), [Wiring Safety](docs/wiring-safety.md), and the future [KiCad PCB R1 Concept](hardware/pcb-r1/README.md) (unfabricated review-only layout):
 

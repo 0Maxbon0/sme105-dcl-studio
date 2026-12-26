@@ -29,7 +29,7 @@ flowchart TB
     end
 
     subgraph Bus["Electrical Interface & Vehicle ECU"]
-        HW["GPIO16 (RO via BSS138) · GPIO17 (DI + Hardware Loopback Witness)\nGPIO18 (DE + 10kΩ Pull-Down) · MAX487 5V RS-485 (/RE→GND)"]
+        HW["GPIO16 (RO via 3×10kΩ 5V→3.33V Divider) · GPIO17 (DI + Hardware Loopback Witness)\nGPIO18 (DE + 10kΩ Pull-Down) · MAX487 5V RS-485 (/RE→GND)"]
         ECU["1998 Ford Escort Mk6 · EEC-IV SME-105 (97AB-12A650-KA)\n9600 baud 8N2 · DCL Pins 3 & 11"]
         HW <--> ECU
     end
