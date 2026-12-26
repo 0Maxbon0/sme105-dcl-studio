@@ -484,9 +484,9 @@ test("recording review renders changed DMR bytes and PID map discovery with raw 
   } finally { dom.restore(); }
 });
 
-function fullBlockTranscript(mode, sampleFn) {
+function fullBlockTranscript(mode, sampleFn, start = 1000) {
   const lines = [];
-  let time = 1000;
+  let time = start;
   for (let frameId = 0; frameId < 16; frameId += 1) {
     lines.push(rx(time, 0), rx(time + 1040, 0), rx(time + 2500, frameId), rx(time + 3540, dclVParityByte(frameId, frameId)));
     const iw1 = frameId === 4 ? mode : 0;
@@ -532,6 +532,12 @@ test("recording review renders DMR_RAM1 10-bit A/D pair preview and PID_SCAN_1 n
     dom.document.getElementById("btn-inspect-frames").click();
     await ui.settled();
     const scanBox = dom.document.getElementById("inspector-dmr-data");
+    assert.match(scanBox.textContent, /kept raw/);
+    assert.equal(scanBox.querySelector("#inspector-pidscan-nonzero"), null);
+    store.raw.set("pidscan-review", fullBlockTranscript(0x41, () => 0) + "\n" +
+      fullBlockTranscript(0x21, (f, col) => (f === 3 && col === 2 ? 0x42 : 0), 361000));
+    dom.document.getElementById("btn-inspect-frames").click();
+    await ui.settled();
     assert.match(scanBox.textContent, /PID Scan \(PID_SCAN_1\)/);
     const nzFilter = scanBox.querySelector("#inspector-pidscan-nonzero");
     assert.ok(nzFilter);

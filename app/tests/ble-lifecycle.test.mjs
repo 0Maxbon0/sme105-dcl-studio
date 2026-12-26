@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BleTransport, foregroundRecoveryFailure } from '../js/ble.js';
 import { createController } from '../js/controller.js';
-import { EXPECTED_HELLO, EXPECTED_PINS } from '../js/protocol.js';
+import { EXPECTED_HELLO, EXPECTED_PINS, NUS_SERVICE, NUS_RX, NUS_TX } from '../js/protocol.js';
 
-function harness() {
+function harness(cachedServices) {
   const calls = [], disconnects = [], notifications = [], lines = [], errors = [];
   let connected = [], failWrite = false, lost = 0, servicesReady = false, mtuBehavior = null;
   const device = { deviceId: 'test-bridge', name: 'SME105-DCL' };
@@ -14,6 +14,10 @@ function harness() {
     disconnect: async id => { calls.push(['disconnect', id]); connected = []; servicesReady = false; },
     isBonded: async () => true,
     connect: async (id, callback) => { calls.push(['connect', id]); connected = [device]; disconnects.push(callback); },
+    getServices: async () => {
+      servicesReady = !!cachedServices;
+      return cachedServices || [];
+    },
     discoverServices: async id => { calls.push(['discover', id]); servicesReady = true; },
     startNotifications: async (id, service, characteristic, callback) => { assert.equal(servicesReady, true, 'notifications must wait for service discovery'); calls.push(['notify', id]); notifications.push(callback); },
     getMtu: async id => { calls.push(['mtu', id]); return mtuBehavior ? mtuBehavior(id) : 185; },
@@ -35,9 +39,42 @@ function harness() {
   const transport = new BleTransport({ onLine: line => lines.push(line), onDisconnect: () => lost++, onError: error => errors.push(error) },
     { isNative: () => true, loadNative: async () => ({ Capacitor: { isNativePlatform: () => true }, BleClient, BridgeConnection }) });
   const emit = (callback, line) => { const data = new TextEncoder().encode(line + '\n'); callback(new DataView(data.buffer)); };
-  return { transport, calls, device, disconnects, notifications, lines, errors, emit,
+  return { transport, calls, device, disconnects, notifications, lines, errors, emit, BridgeConnection,
     lose() { connected = []; }, failWrite(value) { failWrite = value; }, setMtuBehavior(fn) { mtuBehavior = fn; }, get lost() { return lost; } };
 }
+
+test('an established native BLE link retains the service and reattaches during idle and live drops', async () => {
+  for (const recording of [false, true]) {
+    const h = harness();
+    h.BridgeConnection.recoveryPending = async () => h.calls.push(['recovery-check']);
+    await h.transport.connect();
+    await h.transport.setRecording(recording);
+    h.disconnects[0]();
+    assert.equal(h.calls.at(-1)[0], 'recovery-check');
+    assert.equal(h.calls.some(([name]) => name === 'service-stop'), false);
+    assert.equal((await h.transport.reconcile()).reconnected, true);
+    h.emit(h.notifications[0], 'STALE');
+    h.emit(h.notifications[1], 'CURRENT');
+    assert.deepEqual(h.lines, ['CURRENT']);
+    await h.transport.disconnect();
+    const calls = h.calls.length;
+    h.disconnects[1]();
+    assert.deepEqual(await h.transport.reconcile(), { connected: false });
+    assert.equal(h.calls.length, calls);
+    assert.equal(h.calls.at(-1)[0], 'service-stop');
+  }
+});
+
+test('native connect uses the discovered UART only when both required characteristics are usable', async () => {
+  const rx = { uuid: NUS_RX, properties: { write: true } };
+  const tx = { uuid: NUS_TX, properties: { notify: true } };
+  for (const [characteristics, discoveries] of [[[rx, tx], 0], [[tx], 1], [[rx, { ...tx, properties: {} }], 1]]) {
+    const h = harness([{ uuid: NUS_SERVICE.toUpperCase(), characteristics }]);
+    await h.transport.connect();
+    assert.equal(h.calls.filter(([call]) => call === 'discover').length, discoveries);
+    assert.equal(h.notifications.length, 1);
+  }
+});
 
 test('foreground reconciliation preserves an established link and its notification stream', async () => {
   const h = harness();

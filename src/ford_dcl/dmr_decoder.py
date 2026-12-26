@@ -36,6 +36,7 @@ SME105_AD_LABELS = {
     0x010A: "Observed 2026-11-26: IVCAL (PID 0x0B)",
     0x010C: "Observed 2026-11-26: IECT (PID 0x06)",
     0x010E: "Observed 2026-11-26: IACT (PID 0x05)",
+    0x0110: "Observed 2026-11-26: IEGR (PID 0x07)",
     0x0112: "Observed 2026-11-26: INDS (PID 0x2F)",
     0x0114: "Observed 2026-11-26: IEGO1 (PID 0x08)",
     0x0116: "Observed 2026-11-26: Matches PID 0x1C",
@@ -247,8 +248,7 @@ def decode_pid_scan_blocks(input_data: Any, profile_name: str | None = None) -> 
     base_pid = PID_SCAN_BASES.get(profile)
     known_profile = is_new_scan or base_pid is not None
     blocks = _blocks(input_data)
-    has_load_block = any(decode_status_block(block.get("frames", ())).get("currentMode") == 0x41 for block in blocks)
-    map_load_seen = not has_load_block
+    map_load_seen = False
     stats: dict[int, dict[str, Any]] = {}
     block_results = []
     for block_index, block in enumerate(blocks):
@@ -257,6 +257,8 @@ def decode_pid_scan_blocks(input_data: Any, profile_name: str | None = None) -> 
         mode = status.get("currentMode")
         if mode == 0x41:
             map_load_seen = True
+        if mode is None:
+            map_load_seen = False
         block_result = {"blockIndex": block_index, "currentMode": mode, "samples": 0, "badParityCount": 0}
         if not known_profile or mode != 0x21 or not map_load_seen:
             block_results.append(block_result)

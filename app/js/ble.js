@@ -35,6 +35,14 @@ export function foregroundRecoveryFailure({ transport = "ble", error, retrySched
   };
 }
 
+async function uartServicesReady(client, id) {
+  if (!client.getServices) return false;
+  const services = await client.getServices(id).catch(() => []);
+  const chars = services?.find(s => s.uuid?.toLowerCase() === NUS_SERVICE)?.characteristics || [];
+  return chars.some(c => c.uuid?.toLowerCase() === NUS_RX && c.properties?.write) &&
+    chars.some(c => c.uuid?.toLowerCase() === NUS_TX && c.properties?.notify);
+}
+
 function boundedDisconnect(client, deviceId, timeoutMs) {
   if (!client || !deviceId || typeof client.disconnect !== "function") return Promise.resolve();
   let timer;
@@ -63,6 +71,8 @@ export class BleTransport {
     this.device = null;
     this.rx = null;
     this.tx = null;
+    this.backgroundLink = false;
+    this.recording = false;
     this.nativeDeviceId = null;
     this.buffer = createLineBuffer();
     this.decoder = new TextDecoder();
@@ -78,9 +88,17 @@ export class BleTransport {
     this.device = null;
     this.mtu = null;
     this.generation += 1;
-    void this.nativeConnection?.stop?.().catch(() => {});
     this.handlers.onDisconnect?.();
+    this.scheduleNativeRecovery();
     return true;
+  }
+
+  scheduleNativeRecovery() {
+    if (this.backgroundLink && this.connectionWanted) {
+      void this.nativeConnection.recoveryPending().catch(error => this.handlers.onError?.(error));
+    } else {
+      void this.nativeConnection?.stop?.().catch(() => {});
+    }
   }
 
   noteAdapterEnabled(enabled) {
@@ -190,7 +208,7 @@ export class BleTransport {
       if (generation !== this.generation) throw new Error("Bluetooth connection superseded");
       if (!(await BleClient.isBonded(device.deviceId))) await BleClient.createBond(device.deviceId);
       if (generation !== this.generation) throw new Error("Bluetooth connection superseded");
-      await BridgeConnection.start();
+      await BridgeConnection.start({ deviceId: device.deviceId });
       if (generation !== this.generation) throw new Error("Bluetooth connection superseded");
       this.nativeDeviceId = device.deviceId;
       this.device = { name: device.name || "SME105-DCL bridge" };
@@ -200,11 +218,12 @@ export class BleTransport {
       await BleClient.connect(device.deviceId, () => {
         this.releaseNativeLink(generation, device.deviceId);
       });
-      // Android can emit an MTU callback before service discovery completes;
-      // the BLE plugin may resolve connect at that point. Wait for an explicit
-      // service-discovery completion before touching UART characteristics.
+      // Native connect normally discovers services. An early Android MTU
+      // callback can resolve it before the UART endpoints are available.
       if (this.generation !== generation) throw new Error("Bluetooth disconnected during connection setup");
-      await BleClient.discoverServices(device.deviceId);
+      const uartReady = await uartServicesReady(BleClient, device.deviceId);
+      if (this.generation !== generation) throw new Error("Bluetooth disconnected during connection setup");
+      if (!uartReady) await BleClient.discoverServices(device.deviceId);
       if (this.generation !== generation) throw new Error("Bluetooth disconnected during connection setup");
       await BleClient.startNotifications(device.deviceId, NUS_SERVICE, NUS_TX, (value) => {
         if (this.generation !== generation || this.nativeDeviceId !== device.deviceId) return;
@@ -220,6 +239,8 @@ export class BleTransport {
         throw new Error("Bluetooth disconnected during MTU negotiation");
       }
       this.mtu = mtu;
+      this.backgroundLink = typeof BridgeConnection.recoveryPending === "function";
+      this.updatePriority(this.recording);
       this.remember({ deviceId: device.deviceId, name: this.device.name });
       return { name: this.device.name, mtu };
     } catch (error) {
@@ -229,7 +250,7 @@ export class BleTransport {
         this.generation += 1;
         this.nativeInitialized = null;
         if (device && BleClient) await boundedDisconnect(BleClient, device.deviceId, this.preconnectDisconnectMs);
-        await BridgeConnection?.stop?.().catch(() => {});
+        if (!this.backgroundLink) await BridgeConnection?.stop?.().catch(() => {});
       }
       const reason = error?.message || String(error);
       if (/denied|permission/i.test(reason)) throw new Error(`Bluetooth permission is required to connect. Allow Nearby devices, then retry. (${reason})`);
@@ -278,22 +299,38 @@ export class BleTransport {
       this.mtu = null;
       this.generation += 1;
       this.handlers.onDisconnect?.();
+      if (this.backgroundLink) this.scheduleNativeRecovery();
     }
     return { connected: true, reconnected: true, device: await this.connectNative(this.remembered) };
   }
 
-  async setRecording(active) {
-    if (this.nativeDeviceId && this.nativeConnection) await this.nativeConnection.setRecording({ active });
+  // Optional Android GATT hint. Never block a capture or a stop on it.
+  updatePriority(active) {
+    const client = this.nativeBleClient, id = this.nativeDeviceId;
+    if (!id || !client?.requestConnectionPriority) return;
+    try {
+      // Android CONNECTION_PRIORITY_HIGH / BALANCED.
+      void Promise.resolve(client.requestConnectionPriority(id, active ? 1 : 0)).catch(() => {});
+    } catch { /* A rejected priority hint does not mean the link dropped. */ }
   }
 
-  async discardNative() {
+  async setRecording(active) {
+    if (!!this.recording !== !!active) this.updatePriority(active);
+    this.recording = active;
+    if (this.nativeConnection && (this.nativeDeviceId || !active)) {
+      await this.nativeConnection.setRecording({ active, connected: !!this.nativeDeviceId });
+      if (!active && !this.backgroundLink && !this.nativeDeviceId && !this.connecting) await this.nativeConnection.stop();
+    }
+  }
+
+  async discardNative(keepService = false) {
     const deviceId = this.nativeDeviceId;
     this.nativeDeviceId = null;
     this.device = null;
     this.mtu = null;
     this.generation += 1;
     if (deviceId) await boundedDisconnect(this.nativeBleClient, deviceId, this.preconnectDisconnectMs);
-    await this.nativeConnection?.stop().catch(() => {});
+    if (!keepService) await this.nativeConnection?.stop().catch(() => {});
   }
 
   async attach(device, generation = ++this.generation) {
@@ -390,8 +427,9 @@ export class BleTransport {
         }
       }).catch(async (error) => {
         if (this.generation !== generation) return;
-        await this.discardNative();
+        await this.discardNative(this.backgroundLink);
         this.handlers.onError?.(error);
+        if (this.backgroundLink) this.scheduleNativeRecovery();
       });
       return this.queue;
     }
@@ -414,6 +452,8 @@ export class BleTransport {
 
   async disconnect({ forget = true } = {}) {
     this.connectionWanted = false;
+    this.backgroundLink = false;
+    if (this.recording) await this.setRecording(false);
     if (forget) this.remember(null);
     this.generation += 1;
     if (this.nativeDeviceId || this.nativeConnection) {

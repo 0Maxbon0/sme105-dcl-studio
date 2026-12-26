@@ -133,6 +133,27 @@ class DecodeLivePidsTests(unittest.TestCase):
         self.assertIn("0 parity rejects", out.getvalue())
         self.assertIn("N        rpm       1       800", out.getvalue())
 
+    def test_bitmap1_matches_app_bit_positions(self) -> None:
+        raw = {pid: 0 for pid in dl.LIVE2_PIDS[1:]}
+        raw[0x1A] = 0x880  # BITMAP_0 bits 7 + 11
+        raw[0x1B] = (1 << 3) | (1 << 4) | (1 << 7)  # BITMAP_1 bits 3, 4, 7
+        raw[0x24] = 0x0A  # FMEM_FLAGS bits 1 + 3
+        with tempfile.TemporaryDirectory() as tmp:
+            cap = Path(tmp) / "live2.txt"
+            cap.write_text(
+                synthetic_capture(raw, dl.LIVE2_PIDS, "EVENT read_armed variant=LIVE2"),
+                encoding="utf-8",
+            )
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(dl.decode(cap, None), 0)
+        summary = out.getvalue()
+        self.assertIn("bit3  A/C selected                   set in 3/3", summary)
+        self.assertIn("bit4  IDM input high                 set in 3/3", summary)
+        self.assertIn("bit7  AM2 on                         set in 3/3", summary)
+        self.assertIn("bit7  fuel pump on                   set in 3/3", summary)
+        self.assertIn("bit11 A/C clutch disengaged          set in 3/3", summary)
+
 
 if __name__ == "__main__":
     unittest.main()

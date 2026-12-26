@@ -52,6 +52,8 @@ PROFILES = {
     "DMR_RAM2": (40, "kVariantDmrRam2", "42A6", True),
     "DMR_RAM3": (41, "kVariantDmrRam3", "42A6", True),
     "PID_SCAN_NEW": (42, "kVariantPidScanNew", "4196", True),
+    "SMART": (44, "kVariantSmart", "21F6", True),
+    "DASH": (43, "kVariantDash", "21F6", True),
 }
 
 
@@ -112,7 +114,7 @@ class FirmwareProfileTests(unittest.TestCase):
         # IDs 3 and 4 are not CART_READ profiles; LISTEN/OBSERVE use separate
         # kinds under CART_PASSIVE. New profiles extend the stable ID table.
         self.assertEqual({profile[0] for profile in PROFILES.values()},
-                         (set(range(43)) - {3, 4, 30}))
+                         (set(range(45)) - {3, 4, 30}))
         for name, (variant_id, variant, _word, _repeating) in PROFILES.items():
             with self.subTest(profile=name):
                 self.assertRegex(SOURCE, rf"\b{variant}\s*=\s*{variant_id}\b")
@@ -208,7 +210,7 @@ class FirmwareProfileTests(unittest.TestCase):
         self.assertIn("!isRepeating(kVariantMemSingle)", SOURCE)
 
     def test_mem_off0_is_explicitly_bench_tested_and_preserves_current_version(self) -> None:
-        self.assertIn("kUsbInstalledBuildVersion = 34", SOURCE)
+        self.assertIn("kUsbInstalledBuildVersion = 40", SOURCE)
         self.assertRegex(SOURCE, r"\bkVariantMemOff0\s*=\s*27\b")
         self.assertEqual(SOURCE.count("MEM_OFF0 adds offset 0 (bench-tested only)"), 2)
 
@@ -403,7 +405,7 @@ class MemMapSyntheticTests(unittest.TestCase):
             r"constexpr uint32_t kUsbInstalledBuildVersion = (\d+)", SOURCE
         )
         self.assertIsNotNone(installed_version)
-        self.assertEqual(f"fw={installed_version.group(1)}", "fw=34")
+        self.assertEqual(f"fw={installed_version.group(1)}", "fw=40")
         self.assertIn('F(" profile=BLE")', status)
         self.assertIn('F(" profile=WIFI")', status)
         self.assertIn('F(" ble_auth=")', status)

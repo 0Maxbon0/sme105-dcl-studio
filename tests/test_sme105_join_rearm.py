@@ -10,7 +10,7 @@ from scripts import sme105_usb_bridge as bridge
 ROOT = bridge.ROOT
 SKETCH = ROOT / "firmware/sme105_usb_bridge/sme105_usb_bridge.ino"
 REARM = ("CAPTURE_TIMEOUT", "HOST_STOP", "BAD_IDLE", "HSK_TIMEOUT",
-         "HSK_ACK", "HSK_TX", "CART_INIT")
+         "HSK_ACK", "HSK_TX", "CART_INIT", "RX_SILENCE")
 LATCHED = ("PAD_MISMATCH", "PAD_FRAMING", "DE_MISSING", "DE_TIMEOUT",
            "CART_TIMER", "CART_HEADER", "CART_PHASE", "CART_ERR",
            "CART_CADENCE", "RX_OVERFLOW", "TRANSPORT_BACKPRESSURE")
@@ -130,8 +130,14 @@ class JoinRearmSourceTests(unittest.TestCase):
         self.assertIn("REBOOT", help_line)
         self.assertIn('out.print(F(" fw=")); out.println(kUsbInstalledBuildVersion);', self.source)
 
-    def test_usb_installed_build_version_is_34(self) -> None:
-        self.assertIn("constexpr uint32_t kUsbInstalledBuildVersion = 34", self.source)
+    def test_usb_installed_build_version_is_36(self) -> None:
+        self.assertIn("constexpr uint32_t kUsbInstalledBuildVersion = 40", self.source)
+
+    def test_idle_disconnect_does_not_increment_transport_faults(self) -> None:
+        drop = _between(self.source, "void dropTcpClient(bool transportLost) {", "bool tokenMatches(")
+        self.assertIn("const bool sessionActive = busSessionActive();", drop)
+        self.assertIn("if (sessionActive) ++transportFaults;", drop)
+        self.assertNotIn("  if (transportLost && tcpAuthenticated) {\n    ++transportFaults;", drop)
 
     def test_ble_build_does_not_start_wifi(self) -> None:
         init = _between(self.source, "void initializeWiFi() {", "void initializeOtaBootHealth()")

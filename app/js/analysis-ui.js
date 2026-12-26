@@ -281,6 +281,8 @@ export function initAnalysisUI({
       const adPairs = decodeAdPairs(dmr.values);
       const pidMap = decodePidMapBlocks({ blocks });
       const pidScan = String(variant || "").toUpperCase().startsWith("PID_SCAN_") ? decodePidScanBlocks({ blocks }, variant) : { pids: [] };
+      if (pidScan.unboundBlocks) dataBox.append(textNode(document, "p",
+        `${pidScan.unboundBlocks} data blocks kept raw. No valid preceding map load.`));
       if (dmr.values.length) {
         const title = textNode(document, "p", "Observed raw unscaled bytes — no inferred sensor names");
         title.className = "help";
@@ -307,7 +309,7 @@ export function initAnalysisUI({
         dataBox.append(textNode(document, "h4", "10-bit 8061 A/D Pair Preview"));
         dataBox.append(textNode(document, "p", adPairs.evidenceStatus, "help"));
         const table = document.createElement("table"); table.className = "dcl-matrix-table";
-        table.innerHTML = "<thead><tr><th>Address pair</th><th>Correlation</th><th>Lo / Hi</th><th>Count10</th><th>Volts</th><th>Changed</th></tr></thead>";
+        table.innerHTML = "<thead><tr><th>Address pair</th><th>Correlation</th><th>Lo / Hi</th><th>Count10</th><th>ADC estimate (assumes 5 V)</th><th>Changed</th></tr></thead>";
         const body = document.createElement("tbody");
         adPairs.pairs.forEach(pair => {
           const tr = document.createElement("tr");
@@ -356,7 +358,7 @@ export function initAnalysisUI({
           row.hidden = nonZeroOnly.checked && row.dataset.nonZero !== "true";
         }));
       }
-      dataBox.hidden = !dmr.values.length && !adPairs.pairs.length && !pidMap.pids.length && !pidScan.pids.length;
+      dataBox.hidden = !dmr.values.length && !adPairs.pairs.length && !pidMap.pids.length && !pidScan.pids.length && !pidScan.unboundBlocks;
     }
     setText("inspector-stats", `${parsed.stats.frameCount} frame(s) · ${parsed.stats.wordCount} word(s) · ${parsed.stats.rxByteCount} raw byte(s) · ${parsed.stats.parityFailureCount} parity failure(s) · showing ${filtered.length} for ${filter}`);
 

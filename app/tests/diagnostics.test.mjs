@@ -130,3 +130,41 @@ test("focused history reads avoid raw/sample stores and retain complete event pr
   try {const events=await d.diagnosticHistory();assert.equal(events.find(e=>e.type==="KLINE_SESSION").detail.source,"simulation");}
   finally {proto.transaction=original;database.close();await d.closeDiagnosticRun("test");}
 });
+
+test("live capture with active archive skips duplicating RXB/sample rows into diagnostics journal", async () => {
+  globalThis.indexedDB = new fake.IDBFactory();
+  globalThis.IDBKeyRange = fake.IDBKeyRange;
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { storage: { estimate: async () => ({ quota: 10 * 1024 ** 3, usage: 0 }) } },
+  });
+  const d = await import("../js/diagnostics.js");
+  const { createController } = await import("../js/controller.js");
+  const { createRecording } = await import("../js/recording.js");
+  const { EXPECTED_HELLO, EXPECTED_PINS } = await import("../js/protocol.js");
+
+  await d.startDiagnosticRun();
+  const c = createController({ send: () => {} });
+  c.onConnected("SME105-DCL", "ble");
+  c.handleLine("AUTH OK transport=BLE");
+  c.handleLine(EXPECTED_HELLO);
+  c.handleLine(EXPECTED_PINS);
+  const st = "STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 live_all=1 rx_batch=1 dash=1 smart=1 pad_evidence=2 out_overflow=0 transport_lost=0 usb_skipped=0 fw=39";
+  c.handleLine(st);
+
+  const rec = await createRecording("SMART");
+  c.setArchive(rec);
+  assert.equal(c.requestVehicle("SMART").ok, true);
+  c.handleLine(st);
+  c.handleLine("EVENT read_armed variant=SMART valid_ms=15000 no_tx_yet=1");
+  c.handleLine("EVENT session=READ_CANDIDATE epoch=1 boot_id=AABBCCDD session_id=11223344");
+  c.handleLine("RXB t_us=100000 seq_start=1 data=0000000000000000 dt=0,1042,2500,3542,5000,6042,7500,8542");
+  c.handleLine("RX t_us=110000 byte=00 seq=9");
+  c.handleLine("END reason=15 ro_bytes=9 ro_lost=0 uart_errors=0 evidence=2 epoch=1 boot_id=AABBCCDD witness_started=0 witness_verified=0 pad_verified=0 words_started=0 DE=LOW");
+
+  const snap = await d.diagnosticSnapshot();
+  assert.equal(snap.raw.some(r => r.line.startsWith("RXB ") || r.line.startsWith("RX ")), false);
+  assert.equal(snap.raw.some(r => r.line.startsWith("END ")), true);
+  assert.equal(snap.samples.length, 0);
+  await d.closeDiagnosticRun("live-skip-test");
+});

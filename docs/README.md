@@ -26,6 +26,8 @@ and read [release/validation limits](ENGINEERING_BRIEF.md).
 - [Wi-Fi, BLE stability and RF analysis](wifi_ble_stability_and_rf_report.md)
 - [Firmware description](../firmware/sme105_usb_bridge/README.md)
 - [Android source notes and durable capture format](../app/README.md)
+- [Galaxy A52s connection, live timing and later vehicle captures (3 December 2026)](sme105-phone-investigation-2026-12-03.md)
+- [Vehicle findings, recording inventory and upgrade plan (27 November 2026)](sme105-vehicle-audit-2026-11-27.md)
 - [Protocol and interpretation notes](protocol-notes.md)
 - [Candidate command discovery](SME105-DCL-command-discovery-2026-11-07.md)
 - [DCL framing research](SME105-DCL-protocol-structure-analysis-2026-11-07.md)

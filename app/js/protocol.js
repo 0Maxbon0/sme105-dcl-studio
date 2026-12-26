@@ -1,6 +1,6 @@
 /** ASCII line protocol for the SME105 bridge. No DOM, no Bluetooth. */
 
-export const VERSION = "2.3.3";
+export const VERSION = "2.13.0";
 export const APP_VERSION = VERSION;
 
 export const NUS_SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
@@ -111,6 +111,8 @@ export const TIMEOUTS = {
   LIVE2: captureWatchdog(FIRMWARE_CAPTURE_MS.live),
   LIVE3: captureWatchdog(FIRMWARE_CAPTURE_MS.live),
   ALL: captureWatchdog(FIRMWARE_CAPTURE_MS.live),
+  DASH: captureWatchdog(FIRMWARE_CAPTURE_MS.live),
+  SMART: captureWatchdog(FIRMWARE_CAPTURE_MS.live),
   CLR: captureWatchdog(FIRMWARE_CAPTURE_MS.clear),
   MEM: captureWatchdog(FIRMWARE_CAPTURE_MS.mem),
   OFF: captureWatchdog(FIRMWARE_CAPTURE_MS.offline),
@@ -574,6 +576,16 @@ export const PROTOCOL_FRAMING_REFERENCE = Object.freeze([
   }),
 ]);
 
+export function smartSupported(status) {
+  return dashSupported(status) && status.fields.smart === "1" && Number(status.fields.fw) >= 38;
+}
+
+export function dashSupported(status) {
+  const fields = status?.fields;
+  return fields?.dash === "1" && fields.rx_batch === "1" && fields.pad_evidence === "2" &&
+    /^\d+$/.test(fields.fw ?? "") && Number(fields.fw) >= 37;
+}
+
 export function parseFirmwareVersion(status) {
   const value = typeof status === "number" || typeof status === "string"
     ? status
@@ -709,6 +721,8 @@ export const VARIANTS = {
   LIVE2: { command: "LIVE2", kind: "live", label: "LIVE2", timeoutMs: TIMEOUTS.LIVE2, expectMs: 180 * 60 * 1000 },
   LIVE3: { command: "LIVE3", kind: "live", label: "LIVE3", timeoutMs: TIMEOUTS.LIVE3, expectMs: 180 * 60 * 1000 },
   ALL: { command: "ALL", kind: "live", label: "ALL", timeoutMs: TIMEOUTS.ALL, expectMs: 180 * 60 * 1000 },
+  DASH: { command: "DASH", kind: "live", label: "Dash", timeoutMs: TIMEOUTS.DASH, expectMs: 180 * 60 * 1000 },
+  SMART: { command: "SMART", kind: "live", label: "Smart Dash", timeoutMs: TIMEOUTS.SMART, expectMs: 180 * 60 * 1000 },
   CLR: { command: "CLR", kind: "clear", label: "CLR", timeoutMs: TIMEOUTS.CLR, expectMs: 4000 },
   MEM: { command: "MEM", kind: "memory", label: "MEM", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },
   MEM_OFF0: { command: "MEM_OFF0", kind: "memory", label: "MEM offset zero", timeoutMs: TIMEOUTS.MEM, expectMs: 10000 },

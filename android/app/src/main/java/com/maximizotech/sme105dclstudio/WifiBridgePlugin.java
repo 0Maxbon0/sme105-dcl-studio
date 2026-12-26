@@ -269,6 +269,7 @@ public class WifiBridgePlugin extends Plugin {
 
     @PluginMethod
     public void connect(PluginCall call) {
+        if (BridgeConnectionService.isTaskRemoved()) { call.reject("Bridge task closed"); return; }
         attachPlugin();
         synchronized (stateLock) {
             if (connecting || disconnecting || reconnecting || reconnectScheduled || socket != null ||
@@ -649,6 +650,7 @@ public class WifiBridgePlugin extends Plugin {
                         }
                         JSObject event = new JSObject();
                         event.put("line", content);
+                        event.put("receivedAt", System.currentTimeMillis());
                         emit("line", event);
                     } else {
                         if (line.size() >= MAX_LINE_BYTES) throw new IOException("Bridge response line exceeded the limit");
@@ -1337,6 +1339,14 @@ public class WifiBridgePlugin extends Plugin {
     }
 
     private static void failUnrecoverableReconnect(ConnectAttempt attempt, String reason) {
+        closeReconnectOwner(attempt, reason);
+    }
+
+    static void closeForTaskRemoval() {
+        closeReconnectOwner(null, null);
+    }
+
+    private static void closeReconnectOwner(ConnectAttempt attempt, String reason) {
         Socket connectedSocket;
         Socket pendingSocket;
         synchronized (stateLock) {
@@ -1345,6 +1355,7 @@ public class WifiBridgePlugin extends Plugin {
                 releaseNetworkRequest(attempt);
                 return;
             }
+            if (attempt == null) attempt = activeAttempt;
             if (attempt != null) attempt.cancelled = true;
             connectedSocket = socket;
             pendingSocket = attempt == null ? null : attempt.socket;
@@ -1366,6 +1377,7 @@ public class WifiBridgePlugin extends Plugin {
         if (pendingSocket != null && pendingSocket != connectedSocket) closeQuietly(pendingSocket);
         if (attempt != null) releaseNetworkRequest(attempt);
         stopServiceForOwner();
+        if (BridgeConnectionService.isTaskRemoved()) return;
         JSObject error = new JSObject();
         error.put("error", reason == null ? "Bridge reconnection failed permanently" : reason);
         emit("error", error);

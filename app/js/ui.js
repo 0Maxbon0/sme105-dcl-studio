@@ -1,7 +1,9 @@
 import { recordingCompletion } from "./recording.js";
 import { formatMeasurement, formattedReading, formatReplayTime } from './display-format.js';
+import { putNumber } from "./number-motion.js";
 import { renderBitPanel } from './bit-presentation.js';
 import { dashboardReading } from "./throttle-display.js";
+import { confirmedBitCard, confirmedBitValue } from "./confirmed-bits.js";
 /** Stable, keyed dashboard rendering for browser and native WebView. */
 
 import { lookupCode } from "./codes-db.js";
@@ -11,7 +13,7 @@ import { EXPERIMENT_CATALOGUE, MEM_EXPERIMENTS, dclVParityByte, firmwareCompatib
 import * as PROTOCOL from "./protocol.js";
 import { STR } from "./strings.js";
 import { readingReference, VEHICLE_PROFILE } from "./reference.js";
-import { LIVE_GROUP_HELP, LIVE_GROUP_TITLES, sensorsForGroup, sensorFreshness } from "./live-dashboard.js";
+import { LIVE_GROUP_HELP, LIVE_GROUP_TITLES, sensorsForGroup, arrivalSpread, sensorFreshness } from "./live-dashboard.js";
 import { redactDiagnostic } from "./diagnostics.js";
 import { saveOrShare } from "./exports.js";
 import { listRecordings, recordingBlob } from "./recording.js";
@@ -25,6 +27,7 @@ const pinnedNodes = new Map();
 const fmemNodes = new Map();
 let detailPid = null;
 let detailPercent = false;
+let detailFlag = null;
 let detailRange = "30";
 let latestState = null;
 let arranging = false;
@@ -95,8 +98,9 @@ function setReadingValue(node, name, summary, manual) {
     number = document.createElement('span'); number.className = 'reading-number';
     const unit = document.createElement('small'); unit.className = 'reading-unit'; node.append(number, unit);
   }
-  const reading = summary ? dashboardReading(name, summary.last, { unitSystem: unitSystem() }) : null;
-  setText(number, reading ? formatMeasurement(name, reading.value, reading.unit) : '—');
+  const sourceValue = summary ? (confirmedBitCard(name) ? (summary.rawLast ?? summary.last) : summary.last) : null;
+  const reading = summary ? dashboardReading(name, sourceValue, { unitSystem: unitSystem() }) : null;
+  putNumber(number, reading ? formatMeasurement(name, reading.value, reading.unit) : '—');
   node.classList.toggle('long-number', number.textContent.length > 6);
   setText(node.querySelector('.reading-unit'), reading ? reading.unit : '');
 }
@@ -842,6 +846,10 @@ function progressValue(state) {
 
 export function sensorSeries(state, name) {
   if (name === "THROTTLE_PERCENT") name = "ITP";
+  else {
+    const flag = confirmedBitCard(name);
+    if (flag) name = flag.source;
+  }
   if (state.review?.active) return state.review.pids[name] || null;
   const snap = activeSnap(state);
   const live = state.combined ? combinedSnapshot(state.combined) : null;
@@ -882,9 +890,10 @@ function sensorExplanation(name, summary, freshness, { manual = true, idleCheck 
   if (SUPPORT_UNVERIFIED.has(name) && summary.min === 0 && summary.max === 0) {
     return "Zero was received. Equipment and ECU support are unverified; this is not a failed-sensor verdict.";
   }
+  if (freshness.label?.startsWith("Recovered")) return "Stored on the bridge during reconnect. Waiting for a new measurement.";
   if (name === "N" && summary.last === 0) return "Zero RPM was received; the engine was stopped in this sample. This is not a sensor-failure verdict.";
   if (verdict?.level === "warn" || verdict?.level === "bad") return verdict.text;
-  if (freshness.state === "stale") return "No new sample within three times this signal’s observed update interval.";
+  if (freshness.state === "stale") return "No recent sample. Waiting for a new reading.";
   if (freshness.state === "historical") return "Last captured value. No live stream is active.";
   if (freshness.state === "learning") return "Reading received; this signal’s update interval is still being established.";
   if (freshness.state === "unknown") return "Sample time was not retained.";
@@ -926,7 +935,8 @@ function drawTimeChart(canvas, samples, range = "30", color = "#87afff") {
   const rect = canvas.getBoundingClientRect();
   if (!rect.width) return;
   const ratio = Math.max(1, window.devicePixelRatio || 1);
-  const key = `${detailPid}:${detailPercent}:${samples.length}:${samples.at(-1)?.t}:${samples.at(-1)?.value}:${range}:${unitSystem()}:${rect.width}:${rect.height}:${chartProbe}:${color}`;
+  const chartName = detailPercent ? "THROTTLE_PERCENT" : detailFlag ? detailFlag.name : detailPid;
+  const key = `${detailPid}:${detailPercent}:${detailFlag?.name || ""}:${samples.length}:${samples.at(-1)?.t}:${samples.at(-1)?.value}:${range}:${unitSystem()}:${rect.width}:${rect.height}:${chartProbe}:${color}`;
   if (canvas.dataset.chartKey === key) return;
   canvas.dataset.chartKey = key;
   canvas.width = Math.round(rect.width * ratio); canvas.height = Math.round(rect.height * ratio);
@@ -935,11 +945,13 @@ function drawTimeChart(canvas, samples, range = "30", color = "#87afff") {
   const width = rect.width, height = rect.height;
   const left = 52, right = width-14, top = 18, bottom = height-30;
   ctx.clearRect(0,0,width,height);
-  const points = chartPoints(samples, detailPercent ? "THROTTLE_PERCENT" : detailPid, range, unitSystem());
+  const points = chartPoints(samples, chartName, range, unitSystem());
   const textColor = getComputedStyle(document.body).getPropertyValue('--muted').trim();
   ctx.font = '11px sans-serif'; ctx.fillStyle = textColor;
   if (!points.length) { ctx.fillText('No recorded samples for this reading', 16, height/2); return; }
-  const { min, max, step } = chartBounds(points, RAW_SIGNALS.has(detailPid) || ['N','DSDRPM','VS','VSBAR'].includes(detailPid));
+  const { min, max, step } = detailFlag
+    ? { min: 0, max: 1, step: 1 }
+    : chartBounds(points, RAW_SIGNALS.has(detailPid) || ['N','DSDRPM','VS','VSBAR'].includes(detailPid));
   const captureStart=points[0].time, last=points.at(-1).time;
   const duration=range === 'full' ? Math.max(1,last-captureStart) : Number(range)*1000;
   const first=range === 'full' ? captureStart : last-duration;
@@ -949,7 +961,7 @@ function drawTimeChart(canvas, samples, range = "30", color = "#87afff") {
   for(let value=min;value<=max+step/100;value+=step) {
     const yy=y(value);
     ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(right,yy);ctx.stroke();
-    ctx.textAlign='right';ctx.fillText(formatMeasurement(detailPercent ? "THROTTLE_PERCENT" : detailPid, value, dashboardReading(detailPercent ? "THROTTLE_PERCENT" : detailPid, 0, {unitSystem:unitSystem()}).unit),left-7,yy+4);
+    ctx.textAlign='right';ctx.fillText(formatMeasurement(chartName, value, dashboardReading(chartName, 0, {unitSystem:unitSystem()}).unit),left-7,yy+4);
   }
   for(let tick=0;tick<=2;tick++) {
     const time=first+duration*tick/2;
@@ -978,7 +990,7 @@ function drawTimeChart(canvas, samples, range = "30", color = "#87afff") {
     const point=low>0&&Math.abs(points[low-1].time-time)<Math.abs(points[low].time-time)?points[low-1]:points[low];
     ctx.strokeStyle=textColor;ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(x(point.time),top);ctx.lineTo(x(point.time),bottom);ctx.stroke();ctx.setLineDash([]);
     ctx.fillStyle=color;ctx.beginPath();ctx.arc(x(point.time),y(point.value),4,0,Math.PI*2);ctx.fill();
-    setText($("chart-reading"),`${formatReplayTime(point.time / 1000)} · ${formatMeasurement(detailPercent ? "THROTTLE_PERCENT" : detailPid, point.value, dashboardReading(detailPercent ? "THROTTLE_PERCENT" : detailPid, 0, {unitSystem:unitSystem()}).unit)} ${dashboardReading(detailPercent ? "THROTTLE_PERCENT" : detailPid,0,{unitSystem:unitSystem()}).unit}`);
+    setText($("chart-reading"),`${formatReplayTime(point.time / 1000)} · ${formatMeasurement(chartName, point.value, dashboardReading(chartName, 0, {unitSystem:unitSystem()}).unit)} ${dashboardReading(chartName,0,{unitSystem:unitSystem()}).unit}`.trim());
   } else setText($("chart-reading"),'Drag across the chart to inspect a recorded sample.');
 }
 
@@ -1031,10 +1043,19 @@ function sensorHealth(name, series, state, manual, idleCheck) {
     })
     : null;
   let colorState = freshness.state;
-  if (manual && AUTOMATIC_PIDS.has(name)) colorState = "na";
+  const flag = confirmedBitCard(name);
+  let explanation = sensorExplanation(name, summary, freshness, { manual, idleCheck, verdict, dtc });
+  if (flag) {
+    const bitVal = summary ? confirmedBitValue(flag, summary.rawLast ?? summary.last) : null;
+    if (bitVal !== null) {
+      if (flag.isFault) colorState = bitVal === 1 ? "warn" : (freshness.state === "fresh" ? "ok" : freshness.state);
+      else if (bitVal === 1 && freshness.state === "fresh") colorState = "ok";
+    }
+    explanation = summary ? flag.meaning : "No sample in the selected capture.";
+  } else if (manual && AUTOMATIC_PIDS.has(name)) colorState = "na";
   else if (dtc) colorState = "warn";
   else if (verdict?.level === "ok" || verdict?.level === "warn" || verdict?.level === "bad") colorState = verdict.level;
-  return { samples, summary, freshness, verdict, dtc, colorState, explanation: sensorExplanation(name, summary, freshness, { manual, idleCheck, verdict, dtc }) };
+  return { samples, summary, freshness, verdict, dtc, colorState, explanation };
 }
 
 function updateCard(card, sensor, state, manual, idleCheck, pins) {
@@ -1066,7 +1087,7 @@ function updateCard(card, sensor, state, manual, idleCheck, pins) {
 function renderPinned(state, manual, idleCheck, pins) {
   const section = $("pinned-section");
   section.hidden = false;
-  $("dashboard-title").textContent = ({LIVE:'Engine', LIVE2:'Idle & switches', LIVE3:'Air sensor & spark', ALL:'My diagnostics'})[dashboardSet()];
+  $("dashboard-title").textContent = ({LIVE:'Engine', LIVE2:'Idle & switches', LIVE3:'Air sensor & spark', ALL:'My diagnostics', SMART:'Smart Dash', DASH:'Dash instruments'})[dashboardSet()];
   const prefs = readPrefs();
   $("dashboard-density").value = prefs.density;
   $("dashboard-columns").value = prefs.columns;
@@ -1180,29 +1201,38 @@ function renderSensorDrawer(state) {
   }
   setText($("chart-history-note"), state.review?.active ? `Selected recording ${state.review.metadata.id} · recent recorded samples through ${formatReplayTime(state.review.position)}` : saved?.message || 'Recent received samples');
   const summary = health.summary;
-  const chartName = detailPercent ? "THROTTLE_PERCENT" : name;
+  const displayName = detailPercent ? "THROTTLE_PERCENT" : detailFlag ? detailFlag.name : name;
+  const chartName = displayName;
   const chartStats = chartSummary(chartSamples, chartName, detailRange);
   const chartUnit = dashboardReading(chartName, 0, { unitSystem: unitSystem() }).unit;
   const reference = readingReference(name, { manual: $("manual-gearbox-settings").checked });
-  setText($("drawer-group"), [...Object.keys(LIVE_GROUP_TITLES)].find((group) => LIVE_GROUPSForUi(group).includes(name))
-    ? LIVE_GROUP_TITLES[Object.keys(LIVE_GROUP_TITLES).find((group) => LIVE_GROUPSForUi(group).includes(name))]
-    : "Advanced");
-  const displayName = detailPercent ? "THROTTLE_PERCENT" : name;
-  setText($("drawer-title"), detailPercent ? "Throttle" : title);
-  setText($("drawer-state"), `${health.freshness.label} · ${health.explanation}`);
-  $("drawer-state").dataset.state = health.colorState;
-  setText($("drawer-value"), summary ? formattedReading(displayName, summary.last, {unitSystem:unitSystem()}).text : "—");
-  $("drawer-value").dataset.state = health.colorState;
-  setText($("drawer-unit"), detailPercent ? "%" : RAW_SIGNALS.has(name) ? "raw ECU counts" : dashboardReading(name, summary?.last ?? 0, { unitSystem: unitSystem() }).unit);
+  setText($("drawer-group"), detailFlag
+    ? (LIVE_GROUP_TITLES[detailFlag.groups[0]] || "Switches / Electrical")
+    : [...Object.keys(LIVE_GROUP_TITLES)].find((group) => LIVE_GROUPSForUi(group).includes(name))
+      ? LIVE_GROUP_TITLES[Object.keys(LIVE_GROUP_TITLES).find((group) => LIVE_GROUPSForUi(group).includes(name))]
+      : "Advanced");
+  setText($("drawer-title"), detailPercent ? "Throttle" : detailFlag ? detailFlag.title : title);
+  const clock = health.freshness;
+  const timing = clock.ageMs == null || clock.state === "historical" ? "" :
+    ` · Received ${Math.round(clock.ageMs)} ms ago` + (clock.intervalMs ? ` · Every ~${Math.round(clock.intervalMs)} ms` : "");
+  const spread = clock.state === "historical" ? null : arrivalSpread(health.samples);
+  setText($("drawer-state"), [clock.label, detailFlag ? detailFlag.meaning : health.explanation].filter(Boolean).join(" · ") + timing + (spread == null ? "" : ` · Arrival spread ${spread} ms`));
+  $("drawer-state").dataset.state = detailFlag && summary
+    ? (detailFlag.isFault ? (confirmedBitValue(detailFlag, summary.rawLast ?? summary.last) === 1 ? "warn" : "ok") : health.colorState)
+    : health.colorState;
+  const sourceValue = summary ? (detailFlag ? (summary.rawLast ?? summary.last) : summary.last) : null;
+  putNumber($("drawer-value"), summary ? formattedReading(displayName, sourceValue, {unitSystem:unitSystem()}).text : "—");
+  $("drawer-value").dataset.state = $("drawer-state").dataset.state;
+  setText($("drawer-unit"), detailPercent ? "%" : detailFlag ? `${detailFlag.source} · bit ${detailFlag.bit}` : RAW_SIGNALS.has(name) ? "raw ECU counts" : dashboardReading(name, summary?.last ?? 0, { unitSystem: unitSystem() }).unit);
   setText($("drawer-raw"), summary ? `${summary.rawLast} (0x${Math.trunc(summary.rawLast).toString(16).toUpperCase().padStart(3,"0")})` : "No sample");
   setText($("drawer-min"), chartStats ? formatMeasurement(displayName, chartStats.min, chartUnit) : "—");
   setText($("drawer-max"), chartStats ? formatMeasurement(displayName, chartStats.max, chartUnit) : "—");
   setText($("drawer-count"), chartStats?.n ?? 0);
   const latest = health.samples.at(-1);
   setText($("drawer-time"), `PID 0x${pid.toString(16).toUpperCase().padStart(2, "0")}`);
-  setText($("drawer-meaning"), health.explanation);
-  setText($("drawer-reference"), detailPercent ? "179 counts = 0%; 970 counts = 100%." : reference.normal);
-  setText($("drawer-source"), detailPercent ? "Owner-defined display range. Original raw counts are retained." : `${reference.meaning} ${reference.source ? `Source: ${reference.source}` : "No vehicle-specific limit source verified."}`);
+  setText($("drawer-meaning"), detailFlag ? detailFlag.meaning : health.explanation);
+  setText($("drawer-reference"), detailPercent ? "179 counts = 0%; 970 counts = 100%." : detailFlag ? detailFlag.reference : reference.normal);
+  setText($("drawer-source"), detailPercent ? "Owner-defined display range. Original raw counts are retained." : detailFlag ? `Derived from ${detailFlag.source} bit ${detailFlag.bit} (mask 0x${detailFlag.mask.toString(16).toUpperCase()}). Raw word is preserved.` : `${reference.meaning} ${reference.source ? `Source: ${reference.source}` : "No vehicle-specific limit source verified."}`);
   const pins = pinnedSensors();
   setText($("drawer-pin"), pins.includes(displayName) ? "Unpin reading" : "Pin reading");
   $("drawer-pin").dataset.pinPid = displayName;
@@ -1218,7 +1248,8 @@ function LIVE_GROUPSForUi(group) {
 
 export function openSensorDetails(state, name) {
   detailPercent = name === "THROTTLE_PERCENT";
-  detailPid = detailPercent ? "ITP" : name;
+  detailFlag = confirmedBitCard(name);
+  detailPid = detailPercent ? "ITP" : detailFlag ? detailFlag.source : name;
   detailRange = "30";
   chartProbe = null;
   detailHistory = null;
@@ -1231,6 +1262,8 @@ export function openSensorDetails(state, name) {
 
 export function closeSensorDetails() {
   detailPid = null;
+  detailPercent = false;
+  detailFlag = null;
   detailLoad += 1;
   detailHistory = null;
   $("sensor-drawer").hidden = true;
@@ -1293,15 +1326,14 @@ export function renderSettings(state) {
   if (profile) profile.textContent = `Bridge profile: ${state.status?.fields?.profile || (state.status?.fields?.fw ? "Legacy / unspecified" : "Unknown")}`;
   const reset = $("reset-idle-btn");
   const f = state.status?.fields || {};
-  const rearmableFault = new Set(["0", "1", "2", "3", "4", "5", "15", "16"]).has(f.fault);
+  const rearmableFault = new Set(["0", "1", "2", "3", "4", "5", "15", "16", "19"]).has(f.fault);
   const resetAllowed = state.link === "ready" && f.stage === "0" && f.DE === "LOW" && f.read_used === "1" && rearmableFault;
   if (reset) reset.disabled = !resetAllowed;
   const resetHelp = $("reset-idle-help");
   if (resetHelp) resetHelp.textContent = resetAllowed
     ? "Read latch can be cleared in safe IDLE."
-    : f.fault === "19" ? "Disabled: RX_SILENCE fault 19 is latched; Reboot is required."
-      : f.fault && !rearmableFault ? `Disabled: fault ${f.fault} is latched; Reboot is required.`
-        : "Disabled until connected with stage=0, DE=LOW, read_used=1 and a rearmable fault (0–5, 15, 16).";
+    : f.fault && !rearmableFault ? `Disabled: fault ${f.fault} is latched; Reboot is required.`
+      : "Disabled until connected with stage=0, DE=LOW, read_used=1 and a rearmable fault (0–5, 15, 16, 19).";
 }
 
 function renderEcuStatus(node, ecu) {
@@ -1349,7 +1381,7 @@ function buildLabProvenJumps(container) {
     label.textContent = link.title;
     const detail = document.createElement("small");
     detail.textContent = link.targetTab === "live"
-      ? "LIVE / LIVE2 / LIVE3 / ALL"
+      ? "LIVE / LIVE2 / LIVE3 / ALL / DASH / SMART"
       : "260E / 26A4 / KOEO / KOEO_ALT (2594) / KOER / Output State / Clear";
     btn.append(label, document.createElement("br"), detail);
     return btn;
@@ -1507,6 +1539,18 @@ export function render(state) {
   $("connect-settings").disabled = busy || !!state.recovering || state.transportStatus === "connecting";
   $("connect-btn").disabled = !!state.recovering || state.transportStatus === "connecting";
   $("message").textContent = state.message || "";
+  const quality = $("stream-quality");
+  if (quality) {
+    const session = state.op?.session;
+    const info = state.op?.kind === "live" && session ? [
+      session.replaying ? "Recovering stored readings" : "",
+      `${session.rx || 0} RX bytes`,
+      `${session.sequenceGaps?.length || 0} gaps`,
+      `${state.cart?.snapshot()?.parityRejects || 0} parity rejects`
+    ].filter(Boolean).join(" · ") : state.handshakeFailure || "";
+    quality.hidden = !info;
+    setText(quality, info);
+  }
 
   const onboardingDismissed = readStored("sme105-onboarding-dismissed") === "1";
   $("onboarding").hidden = onboardingDismissed;
@@ -1523,13 +1567,13 @@ export function render(state) {
   const rom = state.review?.active ? null : state.rom || activeSnap(state)?.rom;
   $("rom-value").textContent = rom ? `${hexByte(rom.low)} ${hexByte(rom.high)}` : STR.notKnown;
   const vbat = state.review?.active ? activeSnap(state)?.pids?.VBAT?.samples?.at(-1)?.value : state.battery ?? activeSnap(state)?.pids?.VBAT?.samples?.at(-1)?.value;
-  $("battery-value").textContent = vbat == null ? STR.notKnown : `${formatMeasurement("VBAT", vbat, "V")} V`;
+  putNumber($("battery-value"), vbat == null ? STR.notKnown : `${formatMeasurement("VBAT", vbat, "V")} V`);
   $("status-raw").textContent = redactDiagnostic(state.status?.raw || state.identity.hello || "");
 
   renderSettings(state);
   renderEcuStatus($("ecu-status-live"), state.ecuStatus);
   renderEcuStatus($("ecu-status-diagnostics"), state.ecuStatus);
-  renderLabQueue(state);
+  if (state.op?.kind !== "live" || activeView === "lab") renderLabQueue(state);
   const listen = $("listen-9600"); if (listen) listen.disabled = !linked || busy || !!state.recovering || !!state.review?.active || (fields.fw && Number(fields.fw) < 30);
   const observe = $("observe-2400"); if (observe) observe.disabled = !linked || busy || !!state.recovering || !!state.review?.active || fields.tx2_bench_pass !== "1" || fields.observe_used !== "0";
   const passiveStatus = $("passive-monitor-status");
@@ -1547,13 +1591,24 @@ export function render(state) {
   const actions = ["read-codes-btn", "koeo-btn", "koer-btn", "live-start", "offline-btn", "bench-btn", "reboot-btn", "clear-btn"];
   for (const id of actions) $(id).disabled = !linked || busy || !!state.recovering || !!state.review?.active;
   const reboot = $("reboot-btn");
-  if (reboot && state.restartOffer && linked && !busy && !state.review?.active) {
+  const offerReboot = !!(state.restartOffer && linked && !busy && !state.review?.active);
+  if (reboot && offerReboot) {
     reboot.disabled = false;
     reboot.title = state.restartReason || STR.rxSilenceLatched;
+  }
+  const liveReboot = $("live-reboot-btn");
+  if (liveReboot) {
+    liveReboot.hidden = !offerReboot;
+    liveReboot.disabled = !offerReboot;
+    if (offerReboot) liveReboot.title = state.restartReason || STR.rxSilenceLatched;
   }
   $("stored-code-mode").disabled = busy;
   $("live-set").disabled = busy || !!state.recovering;
   const dataset = $("live-set");
+  const smartSelected = dataset.value === "SMART" && !state.review?.active;
+  const needsDash = smartSelected && (!PROTOCOL.smartSupported(state.status) || state.transport === "demo");
+  if (needsDash) $("live-start").disabled = true;
+  setText($("live-start"), needsDash ? "Smart Dash needs v38+" : smartSelected ? "Start Smart Dash" : STR.startLive);
   for (const button of document.querySelectorAll("[data-dataset]")) {
     button.disabled = dataset.disabled;
     button.setAttribute("aria-pressed", String(button.dataset.dataset === dataset.value));
@@ -1587,7 +1642,7 @@ export function render(state) {
   const pct = progressValue(state);
   const variant = state.op?.variant || state.lastSession?.variant;
   $("codes-progress").value = ["KOEO", "KOER", "0E", "A4"].includes(variant) ? pct : 0;
-  $("live-progress").value = ["ALL", "LIVE", "LIVE2", "LIVE3"].includes(variant) ? pct : 0;
+  $("live-progress").value = ["ALL", "LIVE", "LIVE2", "LIVE3", "DASH", "SMART"].includes(variant) ? pct : 0;
   $("kline-bridge").textContent = `Bridge firmware: ${state.status?.fields?.fw || "not identified"} · Receiver backend: NONE · protocol/service set: UNKNOWN`;
   const promptBox = $("koer-prompt");
   promptBox.hidden = variant !== "KOER";
@@ -1659,7 +1714,7 @@ export function render(state) {
   const group = $("live-group").value;
   setText($("group-title"), 'Add readings');
   setText($("group-help"), 'Star a reading to move it to your dashboard.');
-  setText($("live-set-help"), state.review?.active ? `${dashboardChannels(variantSet).length} dashboard channels · recorded samples only. Use the timeline to inspect values.` : `${dashboardChannels(variantSet).length} dashboard channels. Start records the selected set automatically.`);
+  setText($("live-set-help"), state.review?.active ? `${dashboardChannels(variantSet).length} dashboard channels · recorded samples only. Use the timeline to inspect values.` : smartSelected ? "Records 29 active channels with priority rate on RPM & speed (~20 Hz), throttle & load (~8 Hz). Best for driving & cluster." : "Records 29 active channels (dead/auto channels removed): 16 key diagnostic sensors every ~180 ms (5.6 Hz), 13 slower sensors every 360 ms.");
   const cards = $("live-cards");
   cards.hidden = false;
   const sensors = dashboardSensors(group, variantSet).filter(sensor => !pins.includes(sensor.name));

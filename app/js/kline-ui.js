@@ -2,11 +2,11 @@ import { describeRecordingOption } from "./choice-sheet.js";
 import { createKlineSession, importKline, klineCsv } from "./kline.js";
 import { diagnosticHistory, recordDiagnosticEvent } from "./diagnostics.js";
 import { saveOrShare } from "./exports.js";
-export function wireKline() {
+export function wireKline(initialEvents) {
   const $ = id => document.getElementById(id);
   let selected, active = null, timer = null, counter = 0;
-  async function refresh() {
-    const events = await diagnosticHistory();
+  async function refresh(existing) {
+    const events = existing ?? await diagnosticHistory();
     const byId = new Map(events.filter(e => e.type === "KLINE_SESSION").map(e => [e.detail.id, e.detail]));
     const sessions = [...byId.values()].map(session => session.status !== "RECORDING" ? session : {
       ...session, status: active?.state.id === session.id ? "RECORDING_SIMULATION" : "INTERRUPTED",
@@ -69,5 +69,5 @@ export function wireKline() {
   $("kline-export").onclick = async () => {
     try { await saveOrShare(new Blob([klineCsv(selected)], { type: "text/csv" }), `sme105-kline-${selected.id}.csv`); } catch (error) { fail(error); }
   };
-  return refresh().catch(fail);
+  return refresh(initialEvents).catch(fail);
 }

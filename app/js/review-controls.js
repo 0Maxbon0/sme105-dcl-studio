@@ -45,15 +45,15 @@ export function createReviewControls({ state, render, closeDetails = () => {}, d
     closeDetails();
     // ALL layout exposes retained channels through the same dashboard; hidden channels remain hidden.
     const item = entries.find(e => e.id === id);
-    node('live-set').value = ['LIVE', 'LIVE2', 'LIVE3', 'ALL'].includes(item?.variant) ? item.variant : 'ALL';
+    node('live-set').value = ['LIVE', 'LIVE2', 'LIVE3', 'ALL', 'DASH', 'SMART'].includes(item?.variant) ? item.variant : 'ALL';
     await player.select(id);
     update();
   }
-  async function refresh({ restore = false } = {}) {
+  async function refresh({ restore = false, recordings } = {}) {
     const token = ++refreshGeneration;
     const prior = player.state.metadata?.id || node('saved-recordings').value;
     try {
-      const all = await list();
+      const all = await (recordings ?? list());
       const eligible = await reviewableRecordings(all,legacyCache);
       if(token!==refreshGeneration)return;
       entries = eligible.sort((a,b) => (b.started || Date.parse(b.id) || 0) - (a.started || Date.parse(a.id) || 0) || b.id.localeCompare(a.id));

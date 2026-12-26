@@ -41,6 +41,15 @@ export function sensorsForGroup(group, { manual = true } = {}) {
     });
 }
 
+// Rolling spread of phone arrival minus relative wire time. Clocks have no
+// shared epoch, so this is jitter, never an absolute ECU-to-screen delay.
+export function arrivalSpread(samples) {
+  const offsets=samples.slice(-48).filter(s=>!s.recovered && Number.isFinite(s.t) && Number.isFinite(s.receivedAt))
+    .map(s=>s.receivedAt - 1000*s.t);
+  if(offsets.length<4) return null;
+  return Math.round(Math.max(...offsets)-Math.min(...offsets));
+}
+
 /** Freshness is learned from this signal's own receive intervals, not a fixed global timeout. */
 export function sensorFreshness(samples, { active = false, now = Date.now() } = {}) {
   if (!samples?.length) return { state: "none", label: "NO SAMPLE", ageMs: null, intervalMs: null };
@@ -49,13 +58,15 @@ export function sensorFreshness(samples, { active = false, now = Date.now() } = 
   if (!latest) return { state: "unknown", label: "TIME NOT RECORDED", ageMs: null, intervalMs: null };
   const ageMs = Math.max(0, now - latest.receivedAt);
   if (!active) return { state: "historical", label: "Saved reading", ageMs, intervalMs: null };
-
+  if (latest.recovered) return { state: "historical", label: "Recovered · waiting for live data", ageMs, intervalMs: null };
   const intervals = [];
   for (let index = 1; index < timed.length; index += 1) {
+    if (timed[index - 1].recovered || timed[index].recovered) continue;
     const delta = timed[index].receivedAt - timed[index - 1].receivedAt;
     if (delta > 0 && delta <= 60_000) intervals.push(delta);
   }
   if (intervals.length < 2) {
+    if (ageMs > 5000) return { state: "stale", label: "Waiting for signal", ageMs, intervalMs: null };
     return { state: "learning", label: "", ageMs, intervalMs: null };
   }
   intervals.sort((a, b) => a - b);

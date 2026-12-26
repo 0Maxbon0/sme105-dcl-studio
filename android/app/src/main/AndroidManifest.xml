@@ -26,7 +26,7 @@
 
         </activity>
 
-        <service android:name=".BridgeConnectionService" android:exported="false" android:foregroundServiceType="connectedDevice" android:stopWithTask="true" />
+        <service android:name=".BridgeConnectionService" android:exported="false" android:foregroundServiceType="connectedDevice" android:stopWithTask="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

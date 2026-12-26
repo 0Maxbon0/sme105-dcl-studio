@@ -5,6 +5,8 @@ import { reconcileOutcome } from "./session-history.js";
 import { sessionWarning } from "./session-outcome.js";
 import { warningsForDiagnosticSession } from "./dtc-history.js";
 import { wireKline } from "./kline-ui.js";
+import { mountCluster } from "./cluster.js";
+let instruments;
 import { createKoerGuide } from "./koer-guide.js";
 import { BleTransport, bluetoothAvailable, foregroundRecoveryFailure } from "./ble.js";
 import { WifiTransport, DIRECT_AP_SSID, nativeWifiProfileMatches } from "./wifi.js";
@@ -23,6 +25,8 @@ import { exportDiagnosticZip, exportGroupCsv, exportSensorCsv, saveOrShare } fro
 import { lookupCode } from "./codes-db.js";
 import { sensorFreshnessTransitions } from "./live-dashboard.js";
 import { initAnalysisUI } from "./analysis-ui.js";
+import { mountDiscovery } from "./discovery-ui.js";
+import { SWITCH_TEST_STEPS, createSwitchTestRunner } from "./switch-test.js";
 
 import { savedDiagnosticTests, diagnosticTestReport } from "./test-history.js";
 
@@ -52,6 +56,7 @@ const RECOVERY_SNAPSHOT_KEY = "sme105-recovery-snapshot";
 const WEBVIEW_RECOVERY_REASON = "WebView was recreated before the active controller state could be restored";
 const RECOVERY_SNAPSHOT_FIELDS = ["recordingId", "variant", "bootId", "sessionId", "lastSeq", "savedAt", "operatorStop"];
 let restoredRecovery = null;
+let lastRecoveryCheckpoint;
 const koerGuide = createKoerGuide({ journal: (type, detail) => {
   const pending = recordDiagnosticEvent(type, detail, "koer");
   if (type === "KOER_OPERATOR_EVENT") operatorSave = pending;
@@ -59,6 +64,7 @@ const koerGuide = createKoerGuide({ journal: (type, detail) => {
 } });
 let koerEvidenceCount = 0;
 let koerBit14EvidenceCount = 0;
+const switchTest = createSwitchTestRunner();
 const nativeApp = () => !!window.Capacitor?.isNativePlatform?.();
 
 function isLiveVariant(variant) {
@@ -75,7 +81,10 @@ function readRecoverySnapshot() {
 }
 
 function validRecoverySnapshot(snapshot, recordingId, variant, at = Date.now()) {
-  if (!snapshot || Object.keys(snapshot).length !== RECOVERY_SNAPSHOT_FIELDS.length ||
+  if (!snapshot) return false;
+  const hasTransport = Object.prototype.hasOwnProperty.call(snapshot, "transport");
+  if (hasTransport && !["wifi", "ble"].includes(snapshot.transport)) return false;
+  if (Object.keys(snapshot).length !== RECOVERY_SNAPSHOT_FIELDS.length + Number(hasTransport) ||
       !RECOVERY_SNAPSHOT_FIELDS.every(key => Object.prototype.hasOwnProperty.call(snapshot, key))) return false;
   const validIdentifier = value => (typeof value === "string" && value.length > 0 && value.length <= 128) ||
     (Number.isSafeInteger(value) && value >= 0);
@@ -87,10 +96,12 @@ function validRecoverySnapshot(snapshot, recordingId, variant, at = Date.now()) 
 }
 
 function clearRecoverySnapshot() {
+  if (lastRecoveryCheckpoint === null) return;
   writeStorage(RECOVERY_SNAPSHOT_KEY, "");
+  lastRecoveryCheckpoint = null;
 }
 
-function persistRecoverySnapshot(state = controller.state) {
+function persistRecoverySnapshot(state = controller.state, force = false) {
   const op = state.op;
   const archive = state.archive;
   if (op?.kind !== "live" || !isLiveVariant(op.variant) || !archive?.id || archive.closed) {
@@ -100,6 +111,7 @@ function persistRecoverySnapshot(state = controller.state) {
   const session = op.session;
   const snapshot = {
     recordingId: archive.id,
+    transport: state.transport,
     variant: op.variant,
     bootId: session?.bootId ?? null,
     sessionId: session?.sessionId ?? session?.epoch ?? null,
@@ -107,7 +119,14 @@ function persistRecoverySnapshot(state = controller.state) {
     savedAt: Date.now(),
     operatorStop: !!op.operatorStop,
   };
+  // Replay derives the resume sequence from committed archive rows. Only the
+  // capture identity and an operator Stop need a synchronous write per change.
+  const prev = lastRecoveryCheckpoint;
+  if (!force && prev && snapshot.savedAt >= prev.savedAt && snapshot.savedAt - prev.savedAt < 1000 &&
+      prev.recordingId === snapshot.recordingId && prev.transport === snapshot.transport && prev.variant === snapshot.variant &&
+      prev.bootId === snapshot.bootId && prev.sessionId === snapshot.sessionId && prev.operatorStop === snapshot.operatorStop) return;
   writeStorage(RECOVERY_SNAPSHOT_KEY, JSON.stringify(snapshot));
+  lastRecoveryCheckpoint = snapshot;
 }
 
 function createRecoveryCart(variant, archive, sampleGate) {
@@ -115,7 +134,7 @@ function createRecoveryCart(variant, archive, sampleGate) {
     historyLimit: 512,
     onSample(sample) {
       if (!sampleGate.enabled) return;
-      sample.receivedAt = Date.now();
+      sample.receivedAt ??= Date.now();
       archive.sample(sample);
       recordDiagnosticSample(sample, { variant, source: "bridge" });
     },
@@ -264,22 +283,22 @@ async function restoreControllerForRecovery(archive, snapshot) {
   };
   state.link = "reconnecting";
   state.phase = snapshot.operatorStop ? "stopping" : "read";
-  state.transport = "wifi";
+  state.transport = snapshot.transport ?? configuredTransport();
   state.transportStatus = "reconnecting";
   state.wifiAuthenticated = false;
   state.recoveryDeadline = Date.now() + 30_000;
   state.resuming = false;
-  state.message = "Restored the active recording; waiting for authenticated Wi-Fi recovery";
+  state.message = state.transport === "ble" ? "Restored the active recording; waiting for the paired Bluetooth bridge" : "Restored the active recording; waiting for authenticated Wi-Fi recovery";
   restoredRecovery = recovery;
   trackedArchiveId = archive.id;
 }
 
-async function finalizeUnrestorableRecording(recordingId, variant) {
+async function finalizeUnrestorableRecording(recordingId, variant, taskClosed = false) {
   const archive = await takeoverRecording(recordingId, error => {
     recordDiagnosticEvent("RECORDING_TAKEOVER_ERROR", { recordingId, message: error.message }, "recording");
   });
-  archive.line("EVENT webview_recreated controller_state_restored=0");
-  await archive.finish({ valid: false, status: "INCOMPLETE", reasons: [WEBVIEW_RECOVERY_REASON] });
+  archive.line(taskClosed ? "EVENT android_task_removed" : "EVENT webview_recreated controller_state_restored=0");
+  await archive.finish({ valid: false, status: "INCOMPLETE", reasons: [taskClosed ? "App closed from Recents" : WEBVIEW_RECOVERY_REASON] });
   recordDiagnosticEvent("RECORDING_TAKEN_OVER_INCOMPLETE", { recordingId, variant }, "recording");
 }
 
@@ -316,10 +335,190 @@ function singleCandidateWarning(spec) {
   ].join("\n\n");
 }
 
+function renderSwitchTest(state) {
+  const container = document.getElementById("switch-test-steps");
+  if (!container) return;
+  const cartSnap = state.cart?.snapshot?.() || null;
+  if (switchTest.getState().active && cartSnap) switchTest.observe(cartSnap);
+  const st = switchTest.getState();
+  const countEl = document.getElementById("switch-test-count");
+  if (countEl) countEl.textContent = `${st.completedCount}/${st.totalSteps}`;
+
+  const liveRunning = state.op?.kind === "live" && state.phase === "read";
+  const variant = state.op?.variant || selectedLive();
+  const statusEl = document.getElementById("switch-test-status");
+  if (statusEl) {
+    if (st.active) {
+      const sec = (st.active.elapsedMs / 1000).toFixed(1);
+      statusEl.textContent = `Recording step #${st.active.order} (${st.active.title}) · ${sec}s / ${st.active.holdSeconds}s — tap Stop when finished.`;
+    } else if (liveRunning && variant === "ALL") {
+      statusEl.textContent = "Live ALL (29 active channels · 5.6 Hz) active — tap Start on a step, perform the action, then tap Stop.";
+    } else if (liveRunning) {
+      statusEl.textContent = `Live ${variant} active — tap Start on a step, perform the action, then tap Stop.`;
+    } else {
+      statusEl.textContent = "Select ALL (29 active channels) and tap Start live diagnostics first, then run each step below.";
+    }
+  }
+
+  const selectAllBtn = document.getElementById("switch-test-select-all");
+  if (selectAllBtn) selectAllBtn.hidden = liveRunning || selectedLive() === "ALL";
+  const exportBtn = document.getElementById("switch-test-export");
+  if (exportBtn) exportBtn.disabled = st.completedCount === 0;
+  const clearBtn = document.getElementById("switch-test-clear");
+  if (clearBtn) clearBtn.disabled = st.completedCount === 0 && !st.active;
+
+  const byStep = new Map(st.results.map(r => [r.stepId, r]));
+  for (const step of SWITCH_TEST_STEPS) {
+    const card = container.querySelector(`[data-switch-step="${step.id}"]`);
+    if (!card) continue;
+    const btn = card.querySelector(".switch-step-btn");
+    const resultEl = card.querySelector(".switch-step-result");
+    const isActive = st.active?.stepId === step.id;
+    const trial = byStep.get(step.id);
+
+    card.dataset.state = isActive ? "active" : trial ? "done" : "idle";
+    if (btn) {
+      if (isActive) {
+        const sec = (st.active.elapsedMs / 1000).toFixed(1);
+        const ready = st.active.elapsedMs >= step.holdSeconds * 1000;
+        btn.textContent = `Stop · ${sec}s`;
+        btn.disabled = false;
+        btn.dataset.ready = ready ? "true" : "false";
+        btn.className = "switch-step-btn danger";
+      } else {
+        btn.textContent = trial ? `Re-test (${step.holdSeconds}s)` : `Start (${step.holdSeconds}s)`;
+        btn.disabled = !liveRunning || !!st.active;
+        btn.dataset.ready = "false";
+        btn.className = trial ? "switch-step-btn secondary" : "switch-step-btn primary";
+      }
+    }
+    if (resultEl) {
+      if (isActive) {
+        resultEl.hidden = false;
+        resultEl.dataset.empty = "true";
+        resultEl.textContent = `Capturing… ${st.active.sampleCount} watched samples collected`;
+      } else if (trial) {
+        resultEl.hidden = false;
+        resultEl.dataset.empty = trial.diff.bitChanges.length || trial.diff.numericChanges.length ? "false" : "true";
+        const dur = (trial.durationMs / 1000).toFixed(1);
+        const ecuSpan = Number.isFinite(trial.ecuStartT) && Number.isFinite(trial.ecuEndT)
+          ? ` · t=${trial.ecuStartT.toFixed(1)}–${trial.ecuEndT.toFixed(1)}s`
+          : "";
+        resultEl.textContent = `${dur}s${ecuSpan}: ${trial.summaryText}`;
+      } else {
+        resultEl.hidden = true;
+        resultEl.textContent = "";
+      }
+    }
+  }
+}
+
+function initSwitchTestUi() {
+  const container = document.getElementById("switch-test-steps");
+  if (!container) return;
+  container.replaceChildren(...SWITCH_TEST_STEPS.map(step => {
+    const card = document.createElement("div");
+    card.className = "switch-step-card";
+    card.dataset.switchStep = step.id;
+    card.dataset.state = "idle";
+
+    const head = document.createElement("div");
+    head.className = "switch-step-head";
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "switch-step-title";
+    const strong = document.createElement("strong");
+    strong.textContent = `${step.order}. ${step.title}`;
+    const ar = document.createElement("span");
+    ar.className = "switch-step-ar";
+    ar.textContent = step.instructionAr;
+    const targets = document.createElement("span");
+    targets.className = "switch-step-targets";
+    targets.textContent = step.targets.join(" · ");
+    titleWrap.append(strong, ar, targets);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "switch-step-btn primary";
+    btn.dataset.switchAction = step.id;
+    btn.textContent = `Start (${step.holdSeconds}s)`;
+    btn.disabled = true;
+
+    head.append(titleWrap, btn);
+
+    const resultEl = document.createElement("p");
+    resultEl.className = "switch-step-result";
+    resultEl.hidden = true;
+
+    card.append(head, resultEl);
+    return card;
+  }));
+
+  container.addEventListener("click", event => {
+    const btn = event.target.closest("[data-switch-action]");
+    if (!btn || btn.disabled) return;
+    const stepId = btn.dataset.switchAction;
+    const st = switchTest.getState();
+    const cartSnap = controller.state.cart?.snapshot?.() || null;
+    if (st.active?.stepId === stepId) {
+      const trial = switchTest.finishStep(cartSnap);
+      if (trial) {
+        if (controller.state.archive && !controller.state.archive.closed) {
+          controller.state.archive.line(trial.markerLine);
+        }
+        recordDiagnosticEvent("SWITCH_TEST_STEP", trial, "experiment");
+      }
+    } else if (!st.active) {
+      const started = switchTest.startStep(stepId, cartSnap);
+      if (controller.state.archive && !controller.state.archive.closed) {
+        controller.state.archive.line(started.markerLine);
+      }
+      recordDiagnosticEvent("SWITCH_TEST_START", started, "experiment");
+    }
+    renderSwitchTest(controller.state);
+  });
+
+  document.getElementById("switch-test-select-all")?.addEventListener("click", () => {
+    chooseLiveSet("ALL");
+    renderApp(controller.state);
+  });
+
+  document.getElementById("switch-test-clear")?.addEventListener("click", () => {
+    switchTest.reset();
+    renderSwitchTest(controller.state);
+  });
+
+  document.getElementById("switch-test-export")?.addEventListener("click", async () => {
+    try {
+      const report = switchTest.buildReport({
+        recordingId: controller.state.archive?.id || controller.state.lastSession?.recordingId || null,
+        variant: controller.state.op?.variant || controller.state.lastSession?.variant || selectedLive(),
+        appVersion: APP_VERSION,
+        firmware: controller.state.status?.fields?.fw || null,
+      });
+      const stamp = new Date().toISOString().replaceAll(":", "-").slice(0, 19);
+      await saveOrShare(
+        new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
+        `escortscope-switch-test-${stamp}.json`,
+      );
+      controller.state.message = `Exported Guided Switch Test report (${report.completedCount}/${report.totalSteps} steps).`;
+      renderApp(controller.state);
+    } catch (error) {
+      controller.state.message = `Switch test export failed: ${error.message}`;
+      renderApp(controller.state);
+    }
+  });
+}
+
 function renderApp(state) {
+  if (instruments?.active()) {
+    instruments.paint();
+    if (instruments.active()) return;
+  }
   reviewControls.update();
   render(state);
-  renderDclCommandExplorer(state);
+  renderSwitchTest(state);
+  if (state.op?.kind !== "live" || !document.getElementById("view-lab").hidden) renderDclCommandExplorer(state);
   choiceSheets?.sync();
 }
 
@@ -350,7 +549,7 @@ function handleTransportDisconnect(message = "") {
 }
 
 const ignitionReview = createIgnitionReview({ controller, render: renderApp, refreshWarnings, refreshRecordings });
-const refreshPendingIgnition = show => ignitionReview.refresh(show);
+const refreshPendingIgnition = (show, recordings) => ignitionReview.refresh(show, recordings);
 
 function acceptText(chunk) {
   for (const line of buffer.push(chunk)) controller.handleLine(line);
@@ -367,7 +566,7 @@ const ble = new BleTransport({
 });
 
 const wifi = new WifiTransport({
-  onLine(line) { if (transport === wifi && !transportSwitchWork) controller.handleLine(line); },
+  onLine(line, receivedAt) { if (transport === wifi && !transportSwitchWork) controller.handleLine(line, receivedAt); },
   onDisconnect() { if (transport === wifi && !transportSwitchWork) handleTransportDisconnect(); },
   onError(error) {
     if (transport === wifi && !transportSwitchWork) {
@@ -453,9 +652,9 @@ function isMemCandidate(candidate) {
   return MEM_EXPERIMENTS.some(experiment => experiment.id === candidate?.variantKey || experiment.id === candidate?.id);
 }
 
-async function refreshKoerJournal() {
+async function refreshKoerJournal(existing) {
   try {
-    const events = await diagnosticHistory();
+    const events = existing ?? await diagnosticHistory();
     document.getElementById("koer-operator-history").textContent = events.filter(e => e.type.startsWith("KOER_")).slice(-40)
       .map(e => `${e.utc} · ${e.type} · ${e.detail.source || "app"} · ${e.detail.action || e.detail.phase || e.detail.type || ""}`).join("\n") || "No operator markers saved.";
   } catch (error) { document.getElementById("koer-operator-history").textContent = `Journal unavailable: ${error.message}`; }
@@ -484,8 +683,7 @@ function auditState(state) {
 
   state.koerGuide = koerGuide.state;
   if (state.archive?.id && !state.archive.closed) {
-    trackedArchiveId = state.archive.id;
-    writeStorage("eeciv-active-recording-id", trackedArchiveId);
+    if (trackedArchiveId !== state.archive.id) trackRecording(state.archive);
   } else if (trackedArchiveId && readStorage("eeciv-active-recording-id") === trackedArchiveId) {
     writeStorage("eeciv-active-recording-id", "");
     trackedArchiveId = "";
@@ -551,7 +749,7 @@ function auditState(state) {
     sequenceGaps: session.sequenceGaps || [], sequenceGapCount: session.sequenceGapCount || 0,
     codeParityRejects: session.codeParityRejects,
   };
-  recordDiagnosticEvent("SESSION_RESULT", evidence, "session").then(refreshTestHistory);
+  recordDiagnosticEvent("SESSION_RESULT", evidence, "session").then(() => refreshTestHistory());
   if (state.archive?.finished) void state.archive.finished.then(() => refreshRecordings());
   const warning = sessionWarning(session);
   if (warning) recordDiagnosticWarning(`session-${session.variant}-${session.completedAt}`, true, { ...warning, evidence });
@@ -788,7 +986,7 @@ async function reconcileBridgeConnection() {
     recordDiagnosticEvent(`${activeKey.toUpperCase()}_FOREGROUND_CHECK`, { connected: result.connected, reconnected: !!result.reconnected }, activeKey);
     const restoringWifi = !!restoredRecovery && activeKey === "wifi" &&
       !restoredRecovery.resumeAcknowledged && !restoredRecovery.connectionNotified;
-    if (result.connected && (!restoredRecovery || active.authenticated === true)) await syncRecordingProtection(active);
+    if (result.connected && (!restoredRecovery || activeKey === "ble" || active.authenticated === true)) await syncRecordingProtection(active);
     if (connectWork || transportSwitchWork || wifiProfileRejectionWork || transport !== active) return;
     if (restoringWifi && result.connected && active.authenticated !== true) {
       controller.state.wifiAuthenticated = false;
@@ -809,7 +1007,7 @@ async function reconcileBridgeConnection() {
       }
     }
   })().catch(async error => {
-    const retryScheduled = activeKey === "wifi" && !!(wifi.reconnecting || wifi.connecting);
+    const retryScheduled = activeKey === "wifi" ? !!(wifi.reconnecting || wifi.connecting) : ble.backgroundLink && ble.connectionWanted;
     const liveRecovery = controller.state.link === "reconnecting" && !!controller.state.op;
     const failure = foregroundRecoveryFailure({
       transport: activeKey, error, retryScheduled, liveRecovery,
@@ -830,6 +1028,20 @@ async function reconcileBridgeConnection() {
 
 function connect() {
   if (connectWork) return connectWork;
+  if (controller.state.op && controller.state.link === "reconnecting") {
+    recordDiagnosticEvent("TRANSPORT_RECOVERY_REQUESTED", { transport: controller.state.transport }, "transport");
+    return reconcileBridgeConnection();
+  }
+  if (resumeWork) {
+    // Let the foreground owner finish before deciding whether a new link is needed.
+    const wanted = configuredTransport();
+    const disconnecting = ["ready", "denied"].includes(controller.state.link);
+    return resumeWork.then(() => {
+      if (wanted !== configuredTransport() || controller.state.op) return;
+      const linked = ["ready", "denied"].includes(controller.state.link);
+      if (disconnecting === linked) return connect();
+    });
+  }
   // Settings changes and Connect clicks share one flight. This prevents a
   // stale Wi-Fi owner from racing the first Bluetooth attempt.
   const action = (async () => {
@@ -997,7 +1209,7 @@ async function ask(title, body, action) {
 
 function selectedLive() {
   const value = document.getElementById("live-set").value;
-  return ["LIVE", "LIVE2", "LIVE3", "ALL"].includes(value) ? value : "LIVE";
+  return value === "SMART" || value === "DASH" ? "SMART" : "ALL";
 }
 
 function chooseLiveSet(value) {
@@ -1018,7 +1230,7 @@ function syncOwnerCredit() {
   const reduce = document.body.classList.contains("reduce-motion") ||
     window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const ready = document.getElementById("startup-screen")?.hidden;
-  if (!ready || document.hidden || reduce || !video.canPlayType?.("video/mp4")) {
+  if (!ready || document.hidden || instruments?.active() || reduce || !video.canPlayType?.("video/mp4")) {
     owner.dataset.playing = "false";
     if (!video.paused) video.pause();
     return;
@@ -1417,10 +1629,11 @@ async function createDiscoveryRecording(variant, candidate, pass) {
   return archive;
 }
 
-async function refreshRecordings() {
+async function refreshRecordings(existing) {
+  const recordings = existing ?? listRecordings();
   const [, all] = await Promise.all([
-    reviewControls.refresh(),
-    listRecordings().catch(() => []),
+    reviewControls.refresh({ recordings }),
+    Promise.resolve(recordings).catch(() => []),
   ]);
   controller.state.recordedVariants = new Set(all.map(item => item?.variant).filter(Boolean));
   if (wired) renderApp(controller.state);
@@ -1459,9 +1672,9 @@ function showSavedTest() {
   document.getElementById("saved-test-detail").textContent = event
     ? diagnosticTestReport(event).split("\nOriginal saved evidence:")[0] : "No saved diagnostic tests yet.";
 }
-async function refreshTestHistory() {
+async function refreshTestHistory(existing) {
   try {
-    const events = await diagnosticHistory();
+    const events = existing ?? await diagnosticHistory();
     const select = document.getElementById("saved-tests");
     const prior = savedTests[Number(select.value)];
     savedTests = savedDiagnosticTests(events);
@@ -1492,15 +1705,13 @@ async function exportSavedTests(all = false) {
   }
 }
 
-async function restoreLastDiagnosticResult() {
+function restoreLastDiagnosticResult(events, recordings) {
   if (controller.state.op || controller.state.combined?.active || controller.state.lastSession) return;
-  const events = await diagnosticHistory();
   const resultEvent = events.filter(event => event.type === "SESSION_RESULT").at(-1);
   if (!resultEvent?.detail) return;
   const detail = { ...resultEvent.detail };
-  const recording = (await listRecordings()).find(item => item.id === detail.recordingId);
+  const recording = recordings.find(item => item.id === detail.recordingId);
   if (recording?.outcome) Object.assign(detail, { outcome: recording.outcome, operatorConfirmation: recording.operatorConfirmation });
-  if (controller.state.op || controller.state.combined?.active || controller.state.lastSession) return;
   controller.state.lastSession = { ...detail, historical: true, rows: [], pids: {}, mem: {}, rom: null, totalRows: 0 };
   if (detail.dclProbe) controller.state.lastDclProbe = {
     ...detail.dclProbe, variant: detail.variant, startedAt: detail.startedAt,
@@ -1517,7 +1728,7 @@ async function restoreLastDiagnosticResult() {
   previousSessionKey = `${detail.variant}:${detail.startedAt}:${detail.completedAt}`;
 }
 
-function wire() {
+function wire(history = {}) {
   const ownerVideo = document.getElementById("owner-credit-video");
   ownerVideo?.addEventListener("playing", () => { ownerVideo.parentElement.dataset.playing = "true"; });
   ownerVideo?.addEventListener("pause", () => { ownerVideo.parentElement.dataset.playing = "false"; });
@@ -1528,6 +1739,7 @@ function wire() {
   });
   applyStaticStrings();
   analysisUI = initAnalysisUI();
+  mountDiscovery(() => !!(controller.state.op || controller.state.recovering || controller.state.resuming));
   const blockedList = document.getElementById("dcl-probe-blocked");
   blockedList.replaceChildren(...DCL_BLOCKED_CANDIDATES.map(item => {
     const li = document.createElement("li");
@@ -1625,7 +1837,8 @@ function wire() {
   const idleCheck = readStorage("eeciv-idle-check") === "1";
   document.getElementById("idle-check-settings").checked = idleCheck;
   const selectedSet = readStorage("eeciv-live-set");
-  if (["LIVE", "LIVE2", "LIVE3", "ALL"].includes(selectedSet)) chooseLiveSet(selectedSet);
+  if (selectedSet === "SMART" || selectedSet === "DASH") chooseLiveSet("SMART");
+  else chooseLiveSet("ALL");
   const selectedGroup = readStorage("eeciv-live-group");
   if (["overview", "engine", "fuel", "temp", "switches", "advanced"].includes(selectedGroup)) document.getElementById("live-group").value = selectedGroup;
   document.getElementById("theme-mode").value = readStorage("eeciv-theme") || "light";
@@ -1634,8 +1847,8 @@ function wire() {
   document.getElementById("high-contrast").checked = readStorage("eeciv-high-contrast") === "1";
   document.getElementById("reduce-motion").checked = readStorage("eeciv-reduce-motion") === "1";
   applyDisplayPreferences();
-  wireKline();
-  void refreshKoerJournal();
+  wireKline(history.events);
+  void refreshKoerJournal(history.events);
   document.querySelectorAll("[data-operator-marker]").forEach(button => button.addEventListener("click", async () => {
     try { const event = koerGuide.confirm(button.dataset.operatorMarker); if (!await operatorSave) throw new Error("Operator marker was not saved; diagnostic storage failed"); await refreshKoerJournal(); document.getElementById("operator-marker-status").textContent = `Human report saved: ${new Date(event.at).toLocaleTimeString()} · not ECU confirmed`; }
     catch (error) { document.getElementById("operator-marker-status").textContent = error.message; }
@@ -1944,7 +2157,8 @@ function wire() {
     STR.confirmKoerTitle, STR.confirmKoerBody, () => startVehicleOperation("KOER"),
   ));
   document.getElementById("live-start").addEventListener("click", () => ask(
-    STR.confirmLiveTitle, selectedLive() === "ALL" ? STR.confirmAllLiveBody : STR.confirmLiveBody,
+    STR.confirmLiveTitle, selectedLive() === "SMART" ? STR.confirmSmartBody :
+      selectedLive() === "ALL" ? STR.confirmAllLiveBody : STR.confirmLiveBody,
     startLive,
   ));
   document.getElementById("offline-btn").addEventListener("click", () => ask(
@@ -1954,6 +2168,9 @@ function wire() {
     STR.confirmClearTitle, STR.confirmClearBody, () => startVehicleOperation("CLR"),
   ));
   document.getElementById("reboot-btn").addEventListener("click", () => ask(
+    STR.confirmRebootTitle, STR.confirmRebootBody, () => controller.requestReboot(),
+  ));
+  document.getElementById("live-reboot-btn")?.addEventListener("click", () => ask(
     STR.confirmRebootTitle, STR.confirmRebootBody, () => controller.requestReboot(),
   ));
   document.getElementById("bench-btn").addEventListener("click", () => {
@@ -1966,11 +2183,12 @@ function wire() {
   document.getElementById("csv-btn").addEventListener("click", () => exportCsv(controller.state).catch(reportExportError));
   document.getElementById("saved-csv").addEventListener("click", () => downloadSaved("csv"));
   document.getElementById("saved-log").addEventListener("click", () => downloadSaved("raw"));
+  initSwitchTestUi();
   reviewControls.wire();
-  const initialRecordings = refreshRecordings();
-  const initialIgnition = refreshPendingIgnition(true).catch(error => { controller.state.message = `Recording storage unavailable: ${error.message}`; renderApp(controller.state); });
+  const initialRecordings = refreshRecordings(history.recordings);
+  const initialIgnition = refreshPendingIgnition(true, history.recordings).catch(error => { controller.state.message = `Recording storage unavailable: ${error.message}`; renderApp(controller.state); });
   ignitionReview.wire();
-  const initialTests = refreshTestHistory();
+  const initialTests = refreshTestHistory(history.events);
 
   document.getElementById("saved-tests").addEventListener("change", showSavedTest);
   document.getElementById("export-saved-test").addEventListener("click", () => exportSavedTests());
@@ -2002,8 +2220,26 @@ function wire() {
       renderApp(controller.state);
     });
   };
-  controller.subscribe(state => { scheduleRender(); auditState(state); });
-  setInterval(() => { controller.tick(); void reviewControls.player.tick().catch(error => { controller.state.message = `Playback failed: ${error.message}`; renderApp(controller.state); }); }, 250);
+  instruments = mountCluster({
+    getState: () => controller.state,
+    stop: () => controller.requestStop(),
+    onChange: () => { syncOwnerCredit(); scheduleRender(); },
+    setMode: async mode => {
+      if (!nativeApp()) return;
+      const { BridgeConnection } = await import("../vendor/native-bridge.js");
+      await BridgeConnection.instrumentMode({ mode });
+    },
+  });
+  controller.subscribe(state => {
+    if (switchTest.getState().active && state.cart) switchTest.observe(state.cart.snapshot());
+    scheduleRender();
+    auditState(state);
+  });
+  setInterval(() => {
+    controller.tick();
+    if (switchTest.getState().active) renderSwitchTest(controller.state);
+    void reviewControls.player.tick().catch(error => { controller.state.message = `Playback failed: ${error.message}`; renderApp(controller.state); });
+  }, 250);
   setInterval(() => {
     if (controller.state.combined || controller.state.op?.kind === "live" || !document.getElementById("sensor-drawer").hidden) scheduleRender();
     persistRecoverySnapshot(controller.state);
@@ -2013,6 +2249,8 @@ function wire() {
     syncOwnerCredit();
     recordDiagnosticEvent(document.hidden ? "APP_BACKGROUND" : "APP_FOREGROUND", { phase: controller.state.phase }, "lifecycle");
     if (document.hidden) {
+      persistRecoverySnapshot(controller.state, true);
+      void controller.state.archive?.flush?.();
       reviewControls.player.pause();
       void flushDiagnosticQueue();
       const hasBackgroundRecordingGuard = nativeApp() && typeof transport?.setRecording === "function";
@@ -2025,8 +2263,15 @@ function wire() {
       void reconcileBridgeConnection();
     }
   });
+  window.addEventListener("sme105-ble-recovery-check", () => {
+    controller.tick();
+    const state = controller.state;
+    if (transport === ble && ble.connectionWanted && ["reconnecting", "disconnected"].includes(state.link) && !state.resuming && !state.recovering) {
+      void reconcileBridgeConnection();
+    }
+  });
   window.addEventListener("sme105-native-resume", () => { syncOwnerCredit(); scheduleRender(); void reconcileBridgeConnection(); });
-  window.addEventListener("resize", () => { scheduleRender(); requestAnimationFrame(refreshDashboardCharts); });
+  window.addEventListener("resize", () => { scheduleRender(); if (!instruments.active()) requestAnimationFrame(refreshDashboardCharts); });
   if ("serviceWorker" in navigator && !window.Capacitor?.isNativePlatform?.()) {
     navigator.serviceWorker.register("./sw.js").catch((error) => {
       controller.state.message = `Offline cache unavailable: ${error.message}`;
@@ -2058,12 +2303,10 @@ async function boot() {
   startupStatus("Opening local diagnostic storage…");
   setDiagnosticStorageErrorHandler(error => {
     const message = `Diagnostic journal write failed: ${error.message}`;
-    if (controller.state.op || controller.state.combined?.active) controller.failRecording(message);
-    else {
-      controller.state.message = message;
-      if (wired) renderApp(controller.state);
-    }
+    controller.state.message = message;
+    if (wired) renderApp(controller.state);
   });
+  let history;
   try {
     await startDiagnosticRun();
     const activeRecordingId = nativeApp() ? readStorage("eeciv-active-recording-id") : "";
@@ -2071,7 +2314,11 @@ async function boot() {
       const activeCapture = (await listRecordings()).find(item => item.id === activeRecordingId);
       if (activeCapture && !activeCapture.ended) {
         const recoverySnapshot = readRecoverySnapshot();
-        if (validRecoverySnapshot(recoverySnapshot, activeRecordingId, activeCapture.variant)) {
+        const { BridgeConnection } = await import("../vendor/native-bridge.js");
+        const removed = await BridgeConnection.lastTaskRemoval();
+        const taskClosed = Number(activeCapture.started) <= removed.at;
+        if (!taskClosed && validRecoverySnapshot(recoverySnapshot, activeRecordingId, activeCapture.variant) &&
+            (!recoverySnapshot.transport || recoverySnapshot.transport === configuredTransport())) {
           let archive = null;
           try {
             archive = await takeoverRecording(activeRecordingId, error => {
@@ -2105,8 +2352,8 @@ async function boot() {
           }
         } else {
           try {
-            await finalizeUnrestorableRecording(activeRecordingId, activeCapture.variant);
-            controller.state.message = `INCOMPLETE: ${WEBVIEW_RECOVERY_REASON}`;
+            await finalizeUnrestorableRecording(activeRecordingId, activeCapture.variant, taskClosed);
+            controller.state.message = taskClosed ? "Recording ended when the app was closed from Recents" : `INCOMPLETE: ${WEBVIEW_RECOVERY_REASON}`;
           } catch (error) {
             recordDiagnosticEvent("RECORDING_RECOVERY_FINALIZE_ERROR", { recordingId: activeRecordingId, message: error.message }, "recording");
             controller.state.message = `Could not finalize the unrestorable recording: ${error.message}`;
@@ -2125,8 +2372,10 @@ async function boot() {
     }
     startupStatus("Restoring saved diagnostic sessions…");
     await recoverInterruptedRecordings();
-    await restoreLastDiagnosticResult();
-    for (const item of await listRecordings()) if (item.operatorConfirmation && item.session) await reconcileOutcome(item);
+    const [recordings, events] = await Promise.all([listRecordings(), diagnosticHistory()]);
+    history = { recordings, events };
+    restoreLastDiagnosticResult(events, recordings);
+    for (const item of recordings) if (item.operatorConfirmation && item.session) await reconcileOutcome(item, events);
   }
   catch (error) { controller.state.message = `Diagnostic storage is unavailable: ${error.message}`; }
   window.addEventListener("error", event => {
@@ -2141,15 +2390,14 @@ async function boot() {
     if (wired) renderApp(controller.state);
   });
   window.addEventListener("pagehide", () => {
+    persistRecoverySnapshot(controller.state, true);
     if (nativeApp()) void flushDiagnosticQueue();
     else void closeDiagnosticRun("pagehide");
   });
   startupStatus("Preparing dashboard and saved recordings…");
-  const initialData = wire();
+  wire(history);
   choiceSheets = initChoiceSheets();
-  // A recovered capture must expose Stop immediately; the bridge recovery
-  // and optional history loading continue independently.
-  if (!controller.state.op && !controller.state.combined?.active) await initialData;
+  // The recording picker may still be indexing legacy CSVs in the background.
   finishStartup();
 }
 

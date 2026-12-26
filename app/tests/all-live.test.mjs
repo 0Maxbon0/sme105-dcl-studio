@@ -3,7 +3,7 @@ import test from "node:test";
 import fs from "node:fs";
 import { createCartDecoder } from "../js/cart.js";
 import { createController } from "../js/controller.js";
-import { ALL_LIVE_MAP, ALL_LIVE_PIDS, PIDS, pidSetForVariant } from "../js/pids.js";
+import { ALL_ACTIVE_PIDS, ALL_LIVE_MAP, PIDS, SMART_PIDS, pidSetForVariant } from "../js/pids.js";
 import { EXPECTED_HELLO, EXPECTED_PINS, parseLine } from "../js/protocol.js";
 
 const word = (data) => {
@@ -36,13 +36,15 @@ function batch(events) {
   return `RXB t_us=${base} data=${events.map(e=>e.byte.toString(16).padStart(2,"0").toUpperCase()).join("")} dt=${events.map(e=>e.t_us-base).join(",")}`;
 }
 
-test("the firmware and browser use identical 45-slot maps containing exactly 39 channels", () => {
+test("the firmware and browser use identical 45-slot maps containing the 29 active channels (no dead channels)", () => {
   const source = fs.readFileSync(new URL("../../firmware/sme105_usb_bridge/live_all_map.h", import.meta.url), "utf8");
   const body = source.match(/kAllLivePids\[16\]\[3\] = \{([\s\S]*?)\n\};/)[1];
   const rows = [...body.matchAll(/\{([^}]+)\}/g)].map(m=>m[1].split(",").map(v=>Number(v.trim())));
   assert.deepEqual(rows, ALL_LIVE_MAP);
   assert.equal(rows.slice(1).flat().length, 45);
-  assert.deepEqual(new Set(rows.slice(1).flat()), new Set(ALL_LIVE_PIDS.slice(1)));
+  assert.equal(new Set(rows.slice(1).flat()).size, 29);
+  assert.deepEqual(new Set(rows.slice(1).flat()), new Set(ALL_ACTIVE_PIDS.slice(1)));
+  assert.deepEqual(new Set(rows.slice(1).flat()), new Set(SMART_PIDS.slice(1)));
   assert.equal(pidSetForVariant("ALL"), ALL_LIVE_MAP);
 });
 
@@ -58,14 +60,14 @@ test("compact batches retain every byte and timestamp, including uint32 wrap", (
   }
 });
 
-test("every all-data channel is revisited within 360ms; slot columns cannot exchange values", () => {
+test("every active ALL channel is revisited within 360ms (16 key channels <= 203ms); slot columns cannot exchange values", () => {
   const decoder = createCartDecoder(ALL_LIVE_MAP);
   for (const e of allEvents()) decoder.pushRx(e.t_us, e.byte);
   const result = decoder.finish();
   assert.equal(result.parityRejects, 0);
-  assert.equal(Object.keys(result.pids).length, 39);
+  assert.equal(Object.keys(result.pids).length, 29);
   assert.ok(result.rows[0].t > .36, "discard the previous map's stream");
-  for (const pid of ALL_LIVE_PIDS.slice(1)) {
+  for (const pid of ALL_ACTIVE_PIDS.slice(1)) {
     const samples = result.pids[PIDS[pid][0]].samples;
     assert.ok(samples.length >= 2, PIDS[pid][0]);
     assert.ok(samples.every(s=>s.raw === rawFor(pid)), PIDS[pid][0]);
@@ -113,22 +115,23 @@ test("ALL sends one read, never rotates, and requires map plus all-channel evide
     c.handleLine(`EVENT live_pid_map set=ALL sent=45 verified=${scenario === "bad-map"?44:45}`);
     c.handleLine(`END reason=${scenario === "fault-end"?11:16} ro_bytes=${events.length} ro_lost=0 uart_errors=0 pad_verified=4 words_started=4 DE=${scenario === "de-high"?"HIGH":"LOW"}`);
     assert.equal(c.state.lastSession.verdict.valid,good);
-    assert.equal(Object.keys(c.state.lastSession.pids).length,39);
+    assert.equal(Object.keys(c.state.lastSession.pids).length,29);
     assert.equal(c.state.combined,null);
   }
 });
 
-test("the Live overview labels the four exact request scopes and six reading groups", async () => {
+test("the Live overview exposes the two live modes (ALL and SMART) and six reading groups", async () => {
   const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const { LIVE_GROUP_TITLES } = await import("../js/live-dashboard.js");
   const nav = html.match(/<nav>([^]*?)<\/nav>/)?.[1] || "";
   assert.equal((nav.match(/data-view=/g) || []).length, 6);
   assert.match(nav, /data-view="live" aria-current="page"/);
   assert.match(html, /id="live-set"/);
-  assert.match(html, /value="LIVE">Engine/);
-  assert.match(html, /value="LIVE2"/);
-  assert.match(html, /value="LIVE3"/);
   assert.match(html, /value="ALL"/);
+  assert.match(html, /value="SMART"/);
+  assert.doesNotMatch(html, /data-dataset="LIVE"/);
+  assert.doesNotMatch(html, /data-dataset="LIVE2"/);
+  assert.doesNotMatch(html, /data-dataset="LIVE3"/);
   assert.match(html, /<option value="advanced">Technical inputs<\/option>/);
   assert.equal(Object.keys(LIVE_GROUP_TITLES).length, 6);
 });

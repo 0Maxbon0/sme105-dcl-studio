@@ -361,8 +361,8 @@ export const PROVEN_TAB_LINKS = Object.freeze([
     tabLabel: "Open Live Tab",
     title: "Live Telemetry",
     hex: "4196→21F6",
-    variants: Object.freeze(["LIVE", "LIVE2", "LIVE3", "ALL"]),
-    items: Object.freeze(["LIVE", "LIVE2", "LIVE3", "ALL (4196→21F6)"]),
+    variants: Object.freeze(["LIVE", "LIVE2", "LIVE3", "ALL", "DASH", "SMART"]),
+    items: Object.freeze(["LIVE", "LIVE2", "LIVE3", "ALL (4196→21F6)", "DASH (v37)", "SMART (v38)"]),
     summary: "Proven daily live PID telemetry profiles. DMR_REG, DMR_RAM0, DMRMAP (242E), and LISTEN_9600 remain in the Explorer/Workflows drawer.",
   }),
   Object.freeze({

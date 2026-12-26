@@ -32,6 +32,7 @@ const SME105_AD_LABELS = Object.freeze({
   0x010A: "Observed 2026-11-26: IVCAL (PID 0x0B)",
   0x010C: "Observed 2026-11-26: IECT (PID 0x06)",
   0x010E: "Observed 2026-11-26: IACT (PID 0x05)",
+  0x0110: "Observed 2026-11-26: IEGR (PID 0x07)",
   0x0112: "Observed 2026-11-26: INDS (PID 0x2F)",
   0x0114: "Observed 2026-11-26: IEGO1 (PID 0x08)",
   0x0116: "Observed 2026-11-26: Matches PID 0x1C",
@@ -219,8 +220,8 @@ export function decodePidScanBlocks(input, profileName = null) {
   const basePid = PID_SCAN_BASES[profile] ?? null;
   const knownProfile = isNewScan || basePid != null;
   const blocks = blocksOf(input);
-  const hasLoadBlock = blocks.some((block) => decodeStatusBlock(block?.frames || []).currentMode === 0x41);
-  let mapLoadSeen = !hasLoadBlock;
+  let mapLoadSeen = false;
+  let unboundBlocks = 0;
   const stats = new Map();
   const blockResults = [];
   for (const [blockIndex, block] of blocks.entries()) {
@@ -228,6 +229,8 @@ export function decodePidScanBlocks(input, profileName = null) {
     const status = decodeStatusBlock(frames);
     const mode = status.currentMode;
     if (mode === 0x41) mapLoadSeen = true;
+    if (mode == null) mapLoadSeen = false;
+    if (mode === 0x21 && !mapLoadSeen) unboundBlocks++;
     const blockResult = { blockIndex, currentMode: mode, samples: 0, badParityCount: 0 };
     if (!knownProfile || mode !== 0x21 || !mapLoadSeen) {
       blockResults.push(blockResult);
@@ -287,6 +290,7 @@ export function decodePidScanBlocks(input, profileName = null) {
     profile: knownProfile ? profile : (profile || null),
     blocks: blockResults,
     pids,
+    unboundBlocks,
     nonZeroPids: pids.filter((item) => item.nonZero),
     newNonZeroPids: pids.filter((item) => item.nonZero && !item.inLive),
     evidenceStatus: "Observed raw 12-bit mode-21H slots; unknown PIDs are unscaled",

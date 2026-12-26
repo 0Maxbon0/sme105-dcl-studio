@@ -15,13 +15,53 @@ public class BridgeConnectionService extends Service {
     private static volatile boolean bluetoothConnectionWanted;
     private static volatile boolean recording;
     private PowerManager.WakeLock wakeLock;
+    private android.net.wifi.WifiManager.WifiLock wifiLock;
+
+    // A call may hide the activity for a long time. Never create a new ECU
+    // session on resume. Restore only the protection of a still-owned link.
+    static void ensureProtected(Context context) {
+        if (!shouldKeepRunning() || isRunning()) return;
+        Intent intent = new Intent(context, BridgeConnectionService.class);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent);
+            else context.startService(intent);
+        } catch (RuntimeException error) {
+            android.util.Log.w("EscortScope", "Connection protection unavailable", error);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void syncWifiLock() {
+        boolean wanted = !taskRemoved && wifiConnectionWanted;
+        try {
+            if (wanted && wifiLock == null) {
+                android.net.wifi.WifiManager wifi = getApplicationContext().getSystemService(android.net.wifi.WifiManager.class);
+                if (wifi == null) return;
+                wifiLock = wifi.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "EscortScope:bridge");
+                wifiLock.setReferenceCounted(false);
+            }
+            if (wifiLock == null) return;
+            if (wanted && !wifiLock.isHeld()) wifiLock.acquire();
+            if (!wanted && wifiLock.isHeld()) wifiLock.release();
+        } catch (RuntimeException error) {
+            android.util.Log.w("EscortScope", "Wi-Fi lock unavailable", error);
+        }
+    }
+    private static volatile boolean taskRemoved;
+
+    static long lastTaskRemoval(Context context) {
+        return context.getSharedPreferences("bridge_lifecycle", MODE_PRIVATE).getLong("removed_at", 0);
+    }
+
+    static void taskOpened() { taskRemoved = false; }
+    static boolean isTaskRemoved() { return taskRemoved; }
 
     @Override public void onCreate() {
         super.onCreate();
         instance = this;
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Bridge connection", NotificationManager.IMPORTANCE_LOW));
-        wakeLock = ((PowerManager)getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sme105:recording");
+        wakeLock = ((PowerManager)getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sme105:bridge");
         wakeLock.setReferenceCounted(false);
     }
     public static boolean isRunning() { return instance != null; }
@@ -41,18 +81,26 @@ public class BridgeConnectionService extends Service {
             stopSelf(startId);
             return START_NOT_STICKY;
         }
-        if (recording && wakeLock != null && !wakeLock.isHeld()) wakeLock.acquire(4 * 60 * 60 * 1000L);
+        syncWifiLock();
+        if (!wakeLock.isHeld()) wakeLock.acquire(); // Released with the bridge service in onDestroy.
         return START_NOT_STICKY;
     }
     /** Wi-Fi bridge ownership is controlled by WifiBridgePlugin. */
-    public static void setConnectionWanted(boolean wanted) { wifiConnectionWanted = wanted; }
+    public static void setConnectionWanted(boolean wanted) {
+        wifiConnectionWanted = wanted;
+        BridgeConnectionService owner = instance;
+        if (owner != null) new Handler(Looper.getMainLooper()).post(() -> {
+            if (owner == instance) owner.syncWifiLock();
+        });
+    }
     /** BLE bridge ownership is controlled independently by BridgeConnectionPlugin. */
     public static void setBluetoothConnectionWanted(boolean wanted) { bluetoothConnectionWanted = wanted; }
     public static boolean isConnectionWanted() { return wifiConnectionWanted || bluetoothConnectionWanted; }
+    static boolean isBluetoothWanted() { return bluetoothConnectionWanted; }
     public static boolean isRecording() { return recording; }
 
     private static boolean shouldKeepRunning() {
-        return isConnectionWanted() || recording;
+        return !taskRemoved && (isConnectionWanted() || recording);
     }
 
     public static void stopIfUnowned(Context context) {
@@ -63,10 +111,8 @@ public class BridgeConnectionService extends Service {
 
     public static boolean setRecording(boolean active) {
         BridgeConnectionService service = instance;
-        if (service == null) return false;
-        service.recording = active;
-        if (active && !service.wakeLock.isHeld()) service.wakeLock.acquire(4 * 60 * 60 * 1000L);
-        if (!active && service.wakeLock.isHeld()) service.wakeLock.release();
+        if (service == null || taskRemoved) return false;
+        recording = active;
         // Update the existing foreground-service notification through the same
         // API used at startup; no extra POST_NOTIFICATIONS permission is needed.
         if (Build.VERSION.SDK_INT >= 29) service.startForeground(NOTICE, service.notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
@@ -75,9 +121,22 @@ public class BridgeConnectionService extends Service {
         return true;
     }
     @Override public void onTaskRemoved(Intent rootIntent) {
-        if (!shouldKeepRunning()) stopSelf();
+        taskRemoved = true;
+        getSharedPreferences("bridge_lifecycle", MODE_PRIVATE).edit()
+            .putLong("removed_at", System.currentTimeMillis()).commit();
+        recording = false;
+        wifiConnectionWanted = false;
+        bluetoothConnectionWanted = false;
+        try {
+            WifiBridgePlugin.closeForTaskRemoval();
+        } finally {
+            try { BridgeConnectionPlugin.closeForTaskRemoval(); }
+            finally { stopSelf(); }
+        }
+        super.onTaskRemoved(rootIntent);
     }
     @Override public void onDestroy() {
+        if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         instance = null;
         if (shouldKeepRunning()) {

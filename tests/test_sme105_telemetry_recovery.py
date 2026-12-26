@@ -58,6 +58,7 @@ class TelemetryRecoveryTests(unittest.TestCase):
 #include <cstring>
 #include <string>
 #include "telemetry_ring.h"
+#include "replay_batch.h"
 #define F(value) value
 
 class WiFiClient {};
@@ -147,9 +148,12 @@ int main() {
   out.text.clear();
   char validResume[] = "RESUME 1234ABCD 89ABCDEF 1";
   processRecoveryLine(validResume);
-  assert(out.text == "RESUME OK boot=1234ABCD boot_id=1234ABCD session=89ABCDEF session_id=89ABCDEF first_seq=1 latest_seq=2 gap=0 from=0 to=0 variant=LIVE stage=1\n");
+  assert(out.text == "RESUME OK boot=1234ABCD boot_id=1234ABCD session=89ABCDEF session_id=89ABCDEF first_seq=1 latest_seq=2 gap=0 from=0 to=0 variant=LIVE stage=1 replay_v=1\n");
   assert(!sessionRetained && telemetryReplayActive && telemetryReplaySeq == 2);
   assert(recoveryState == RECOVERY_REPLAYING);
+  serviceTelemetryReplay();
+  assert(recoveryState == RECOVERY_LIVE && !telemetryReplayActive);
+  assert(out.text.find("EVENT replay_done complete=1\n") != std::string::npos);
 
   telemetryRing.reset();
   for (uint32_t i = 0; i < 8109; ++i) telemetryRing.push(i, byte);
@@ -183,7 +187,7 @@ int main() {
   out.text.clear();
   char resumeAcrossGap[] = "RESUME 1234ABCD 89ABCDEF 100";
   processRecoveryLine(resumeAcrossGap);
-  assert(out.text == "RESUME OK boot=1234ABCD boot_id=1234ABCD session=89ABCDEF session_id=89ABCDEF first_seq=110 latest_seq=8109 gap=9 from=101 to=109 variant=LIVE stage=1\nEVENT telemetry_gap lost=9 from=101 to=109\n");
+  assert(out.text == "RESUME OK boot=1234ABCD boot_id=1234ABCD session=89ABCDEF session_id=89ABCDEF first_seq=110 latest_seq=8109 gap=9 from=101 to=109 variant=LIVE stage=1 replay_v=1\nEVENT telemetry_gap lost=9 from=101 to=109\n");
   assert(telemetryReplayActive && telemetryReplaySeq == 110);
   assert(recoveryState == RECOVERY_REPLAYING);
 
@@ -192,7 +196,9 @@ int main() {
   out.text.clear();
   serviceTelemetryReplay();
   assert(out.text.find("EVENT telemetry_gap lost=9 from=101 to=109\n") == 0);
-  assert(out.text.find("RX t_us=109 byte=42 seq=110\n") != std::string::npos);
+  assert(out.text.find("RXB t_us=109 seq_start=110 data=42424242424242424242424242424242 dt=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n") != std::string::npos);
+  assert(telemetryReplaySeq == 134);
+  assert(out.text.find("replay_done") == std::string::npos);
 
   recoveryState = RECOVERY_PENDING_RESUME;
   out.text.clear();

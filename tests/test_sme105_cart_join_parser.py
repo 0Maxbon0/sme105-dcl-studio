@@ -29,6 +29,7 @@ HARNESS = r"""
 #define IRAM_ATTR
 #define DRAM_ATTR
 #include "live_all_map.h"
+#include "dash_map.h"
 #include "dmr_map.h"
 #include "pid_scan_map.h"
 enum Stage : uint8_t { IDLE, QUIET, ECHO_TX, ACK_WAIT, GO_TX,
@@ -36,7 +37,8 @@ enum Stage : uint8_t { IDLE, QUIET, ECHO_TX, ACK_WAIT, GO_TX,
 enum Fault : uint8_t { NO_FAULT, BAD_IDLE, HSK_TX, HSK_TIMEOUT, HSK_ACK,
                        CART_INIT, CART_ERR, CART_HEADER, CART_PHASE,
                        CART_CADENCE, CART_TIMER, PAD_MISMATCH, PAD_FRAMING,
-                       DE_TIMEOUT, RX_OVERFLOW, HOST_STOP, CAPTURE_TIMEOUT };
+                       DE_TIMEOUT, RX_OVERFLOW, HOST_STOP, CAPTURE_TIMEOUT,
+                       TRANSPORT_BACKPRESSURE, DE_MISSING, RX_SILENCE };
 struct HeaderByte { uint32_t at; uint8_t value; };
 %(cmdword)s
 constexpr uint32_t kGapToleranceUs = 175;
@@ -84,7 +86,14 @@ int main() {
       extraDoneAt = extraTargetUs + 2089; ++pidWordsStarted; ++pids;
       std::printf("PID frame=%%u pid=%%02X at=%%u\n", extraFrame, extraWord.first, extraTargetUs);
     }
-    if (extraInFlight && extraDoneAt <= r.at) { extraInFlight = false; ++pidWordsVerified; }
+    if (extraInFlight && extraDoneAt <= r.at) {
+      extraInFlight = false; ++pidWordsVerified;
+      if ((variant == kVariantAllLive || variant == kVariantDash || variant == kVariantSmart) &&
+          extraColumn + 1 < kAllLiveColumns) {
+        simNow = extraDoneAt;
+        armExtra(extraFrame, extraTargetUs + 2500, extraColumn + 1);
+      }
+    }
     if (slotArmed && targetUs <= r.at) {
       const uint8_t index = wordsStarted++;
       txStartUs[index] = targetUs;
@@ -221,6 +230,21 @@ class CartJoinParserReplay(unittest.TestCase):
         self.assertEqual(result["fault"], 0)
         self.assertEqual(result["pids"], 15)
         self.assertEqual(result["pidok"], 15)
+
+    def test_dash_and_all_emit_45_verified_words_once(self) -> None:
+        rx, t = [], 1_000_000
+        for block in range(7):
+            period = 10_000 if block < 2 else 22_500
+            for frame in range(16):
+                for dt, b in ((0, 0), (1042, 0), (2498, 0), (3540, parity(0, frame))):
+                    rx.append((t + dt, b))
+                t += period
+        for variant in (12, 43, 44):
+            result = self.run_parser(rx, join=True, repeat=True, variant=variant)
+            self.assertEqual(result["fault"], 0)
+            self.assertEqual((result["pids"], result["pidok"]), (45, 45))
+        rejected = self.run_parser(rx_bytes(NORMAL_STREAM), join=True, repeat=True, variant=43)
+        self.assertEqual(rejected["pids"], 0)
 
     def test_live2_sends_second_pid_set(self) -> None:
         rx, t = [], 1_000_000

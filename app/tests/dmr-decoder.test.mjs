@@ -83,20 +83,26 @@ test("decodeAdPairs computes 10-bit 8061 A/D preview counts, volts, and verified
     { address: 0x0107, lastByte: 0x6D, changed: true },
     { address: 0x0108, lastByte: 0xC0, changed: false },
     { address: 0x0109, lastByte: 0x21, changed: false },
+    { address: 0x010E, lastByte: 0xC0, changed: false },
+    { address: 0x010F, lastByte: 0x67, changed: false },
+    { address: 0x0110, lastByte: 0x00, changed: true },
+    { address: 0x0111, lastByte: 0x52, changed: true },
     { address: 0x0118, lastByte: 0xC0, changed: true },
     { address: 0x0119, lastByte: 0x2C, changed: true },
     { address: 0x0140, lastByte: 0xFF, changed: false },
     { address: 0x0141, lastByte: 0xFF, changed: false },
   ]);
   assert.match(ad.evidenceStatus, /Candidate 10-bit 8061 A\/D interpretation — unverified/);
-  assert.equal(ad.pairs.length, 3);
+  assert.equal(ad.pairs.length, 5);
   assert.equal(ad.pairs[0].count10, 438);
   assert.ok(Math.abs(ad.pairs[0].volts - (438 * 5.0 / 1024)) < 1e-9);
   assert.equal(ad.pairs[0].changed, true);
   assert.equal(ad.pairs[0].correlationLabel, "Unverified candidate");
   assert.equal(ad.pairs[1].count10, 135);
   assert.match(ad.pairs[1].correlationLabel, /IOCC \(PID 0x2E\)/);
-  assert.match(ad.pairs[2].correlationLabel, /ITP \(PID 0x09\)/);
+  assert.equal(ad.pairs[3].count10, 328);
+  assert.match(ad.pairs[3].correlationLabel, /IEGR \(PID 0x07\)/);
+  assert.match(ad.pairs[4].correlationLabel, /ITP \(PID 0x09\)/);
 });
 
 test("decodePidScanBlocks decodes mode-21H 12-bit slots across PID_SCAN_1..5 and highlights new PIDs", () => {

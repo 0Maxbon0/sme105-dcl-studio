@@ -1,5 +1,7 @@
 # EscortScope — Ford Escort diagnostics by Basita
 
+[Android 2.6.0 instrument cluster and background connection notes](docs/escortscope-2.6.0-instruments.md) · Local candidate, pending phone and vehicle verification.
+
 [![Source tests](https://github.com/0Maxbon0/sme105-dcl-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/0Maxbon0/sme105-dcl-studio/actions/workflows/ci.yml)
 
 **An independent Android + ESP32 research platform for exploring legacy Ford EEC-IV diagnostics—carefully, reproducibly, and with raw evidence.**
@@ -43,7 +45,7 @@ EscortScope, developed by Basita, is an effort to build a transparent chain from
 
 ## Current engineering status
 
-**Current installed pair (26 November 2026):** Android **v2.3.3** (build **36**) and ESP32 firmware **v34** (`esp32dev_ble`). EscortScope 2.3.3 + firmware v34 add read-only `PID_SCAN_NEW` (variant `42`, 52 newly discovered non-zero PIDs across frames `1..13`) as Engineering Lab priority `01` (`Field Experiment Queue (1–17)`, Stage 1 `koer_stationary` to separate dynamic engine sensors from static constants), fix the `app/js/frame-inspector.js` false `00 00` CART sync split (timing + parity guard, recovering all 60 PIDs / 16 non-zero on real car capture `PID_SCAN_4` and 73 total / 52 new non-zero PIDs across `0x01..0xFF`), label the 8 verified SME-105 10-bit 8061 A/D RAM pairs (`0x0108..0x0119`, including TPS `0x0118..0x0119`) in JS/Python decoders and the inspector (`Observed 2026-11-26: ...`), and wrap inspector data tables in `.table-scroll` for mobile overflow safety ([evidence summary](docs/sme105-pid-scan-and-ad-map-2026-11-26.md)). **Bench flash (v34 BLE) and isolated bench Phone + ESP32 BLE E2E are verified (26 November 2026);** `BLE · CONNECTED` (`fw=34`, `AUTH OK`, `DE=LOW`), `TX2_BENCH`, zero-TX `LISTEN_9600` (`VALID`, unified 8-hex `boot_id=73BC38DA`), `PID_SCAN_4` 60/16 decode, `DMR_RAM1` 29-pair / 8-labeled A/D table with `overflowX=0`, clean disconnect, and `0` console errors/exceptions passed with DCL wires disconnected while retaining all `179` pre-existing saved IndexedDB recordings. Earlier on 26 November 2026 on the car, `PIDMAP_23` (`235E`), `DMR_REG`, `DMR_RAM0`, `DMR_RAM1..3`, `DMRMAP` (`242E`), `PID_SCAN_1..5`, and `KOEO_ALT` (`2594`) worked (`10/10 VALID` in Stage 1+2); **vehicle ECU responses for the new v34 `PID_SCAN_NEW` profile remain unverified until the next car session.**
+**Current installed pair (26 November 2026):** Android **v2.3.3** (build **36**) and ESP32 firmware **v34** (`esp32dev_ble`). EscortScope 2.3.3 + firmware v34 add read-only `PID_SCAN_NEW` (variant `42`, 52 newly discovered non-zero PIDs across frames `1..13`), fix the `app/js/frame-inspector.js` false `00 00` CART sync split (recovering all 60 PIDs / 16 non-zero on `PID_SCAN_4` and 73 total / 52 new non-zero PIDs across `0x01..0xFF`), label SME-105 10-bit 8061 A/D RAM pairs (`0x0108..0x0119`: `IOCC`, `IVCAL`, `IECT`, `IACT`, `IEGR` added in repo source, `INDS`, `IEGO1`, `0x1C`, `ITP`; `scripts/decode_live_pids.py` also synced to `BITMAP_1` bits `3`/`7`), and wrap inspector tables in `.table-scroll` ([evidence summary](docs/sme105-pid-scan-and-ad-map-2026-11-26.md)). **Both Stage 1+2 (`10/10 VALID`) and evening warm-idle/running (`8/8 VALID` on v34 BLE: `ALL`, `6/6 PID_SCAN_NEW`, and `DMR_RAM1`) succeeded on the 1998 Escort SME-105 ECU on 26 November 2026 with `0` lost RX bytes.** Across all 6 running `PID_SCAN_NEW` tests, **50 of the 52 extra PIDs remained identical constants** while only **`PID 0x1C`** (`0x0116..0x0117`: `619–630` KOEO → `650–692` running, stepping down under electrical load) and **`PID 0x2C`** (`2048` off → `1984 / 2000 / 2016 / 2032` running) proved dynamic. Earlier bench flash (`fw=34`), Phone BLE E2E (`AUTH OK`, `TX2_BENCH`, `LISTEN_9600`, `179` retained IndexedDB recordings, `0` exceptions) also passed; per-bit OEM definitions for `BITMAP_0/1` and `FMEM_FLAGS/2` remain unverified, and a single timed `ALL` capture is still needed to test clutch, gear, brake, and A/C+blower switches directly.
 
 **Previous installed pair (historical, 26 November 2026):** Android **v2.3.2** (build **35**) / **v33**, preceded by **v2.3.1** (build **34**) / **v32** and **v2.2.1** (build **31**) / **v30**. EscortScope installs in place on a Samsung Galaxy A52s with package identity and saved recordings retained.
 
@@ -73,7 +75,7 @@ ESP32 SoftAP (10.77.13.1 / default SSID: SME105-DIRECT-2BF8)
     │ Wi-Fi and BLE are separate firmware profiles
     │ Heartbeat, 30 s retained-session grace, bounded RX replay
     ▼
-ESP32 EEC-IV DCL bridge firmware (PlatformIO, v34 BLE flashed & bench-verified)
+ESP32 EEC-IV DCL bridge firmware (PlatformIO, v34 BLE vehicle-tested)
     │ USB serial for trusted provisioning and bench diagnostics
     │ Explicit per-boot TX2_BENCH + ARM/READ gates
     ▼

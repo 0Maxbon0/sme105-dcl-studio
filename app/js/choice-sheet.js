@@ -15,7 +15,7 @@ const titles = {
   'warning-sensor-filter':'Sensor', 'live-set':'Data set'
 };
 const libraryIds = new Set(['saved-recordings','analysis-recording-select','compare-second-recording','saved-tests','kline-history']);
-const names = {ALL:'All live readings',LIVE:'Engine readings',LIVE2:'Idle & switches',LIVE3:'Air & spark',KOEO:'Engine-off self-test',KOER:'Engine-running self-test','0E':'Stored fault codes · 0E',A4:'Stored fault codes · A4'};
+const names = {SMART:'Smart Dash',DASH:'Dash instruments',ALL:'All live readings',LIVE:'Engine readings',LIVE2:'Idle & switches',LIVE3:'Air & spark',KOEO:'Engine-off self-test',KOER:'Engine-running self-test','0E':'Stored fault codes · 0E',A4:'Stored fault codes · A4'};
 const readable = value => String(value || 'Unknown').replaceAll('_',' ');
 const stamp = value => { const n = typeof value === 'number' ? value : Date.parse(value); return Number.isFinite(n) && n>0 ? new Date(n) : null; };
 const formatDate = date => date ? date.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}) : 'Date unavailable';

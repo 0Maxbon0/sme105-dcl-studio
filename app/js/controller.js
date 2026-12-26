@@ -2,8 +2,9 @@
 
 import { createCartDecoder } from "./cart.js";
 import { decodeStatusBlock } from "./cart-status.js";
-import { ALL_LIVE_PIDS, PIDS, pidSetForVariant, summarizeSeries } from "./pids.js";
+import { ALL_ACTIVE_PIDS, SMART_PIDS, DASH_PIDS, PIDS, pidSetForVariant, summarizeSeries } from "./pids.js";
 import {
+  smartSupported, dashSupported,
   TIMEOUTS,
   VARIANTS,
   COMMAND_CATALOGUE,
@@ -93,7 +94,7 @@ function catalogueCandidateForVariant(variant) {
 }
 
 const TRANSPORT_COUNTERS = ["out_overflow", "transport_lost", "usb_skipped"];
-const REMOTE_TRANSPORT_COUNTERS = ["out_overflow", "transport_lost"];
+const REMOTE_TRANSPORT_COUNTERS = ["out_overflow"];
 export const REBOOT_DISCONNECT_MESSAGE = "Bridge restarting — reconnect once it is back.";
 const BLE_IDENTIFY_RETRY_MS = 1500;
 
@@ -403,12 +404,22 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       state.lastSession.outcome = "OPERATOR_CONFIRMATION_PENDING";
       verdict.outcome = state.lastSession.outcome;
     }
+    if (["DASH","SMART"].includes(state.op?.variant) && verdict.valid) {
+      const map = state.op.session?.pidMap;
+      const complete = map?.set === state.op.variant && map.sent === 45 && map.verified === 45 &&
+        state.lastSession.parityRejects === 0 &&
+        (state.op.variant === "SMART" ? SMART_PIDS : DASH_PIDS).slice(1).every(pid => state.lastSession.pids[PIDS[pid][0]]?.samples.length > 0);
+      if (!complete) {
+        verdict = { ...verdict, valid: false, status: "INCOMPLETE", reasons: ["Instrument map or samples incomplete"] };
+        state.lastSession.verdict = verdict;
+      }
+    }
     if (state.op?.variant === "ALL" && verdict.valid) {
       const map = state.op.session?.pidMap;
       const complete = [15, 16].includes(verdict.end?.reason) && verdict.end?.de === "LOW"
         && map?.set === "ALL" && map.sent === 45 && map.verified === 45
         && state.lastSession.parityRejects === 0
-        && ALL_LIVE_PIDS.slice(1).every((pid) => state.lastSession.pids[PIDS[pid][0]]?.samples.length > 0);
+        && ALL_ACTIVE_PIDS.slice(1).every((pid) => state.lastSession.pids[PIDS[pid][0]]?.samples.length > 0);
       if (!complete) {
         verdict = { ...verdict, valid: false, status: "INCOMPLETE", reasons: ["All-data map or sample verification incomplete"] };
         state.lastSession.verdict = verdict;
@@ -511,6 +522,10 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       receivedAt: now(),
     };
     state.bench.pass = parsed.fields.tx2_bench_pass === "1";
+    if (["DASH","SMART"].includes(state.op?.variant) && ["pre_status", "post_status"].includes(state.phase) && !(state.op.variant === "SMART" ? smartSupported(parsed) : dashSupported(parsed))) {
+      finalize({ status: "INCOMPLETE", reason: "Bridge no longer confirms the selected instrument profile" });
+      return;
+    }
     if (state.phase === "discovery_status") {
       const ok = state.link === "ready" &&
         (state.transport !== "ble" || bleAuthConfirmed(state, parsed.fields)) && statusCanRearm(parsed, state.transport);
@@ -634,7 +649,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     }
   }
 
-  function ingestRead(parsed) {
+  function ingestRead(parsed, receivedAt) {
     if (!state.op) return;
     if (!state.op.session) state.op.session = createSession();
     const session = state.op.session;
@@ -652,7 +667,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
           const previous = state.ecuStatus;
           const requestedMode = ({
             "0E": 0x26, A4: 0x26, KOEO: 0x25, KOER: 0x25, KOEO_ALT: 0x25,
-            LIVE: 0x21, LIVE2: 0x21, LIVE3: 0x21, ALL: 0x21, PID_VALUES: 0x21,
+            LIVE: 0x21, LIVE2: 0x21, LIVE3: 0x21, ALL: 0x21, DASH: 0x21, SMART: 0x21, PID_VALUES: 0x21,
             PID_SCAN_1: 0x21, PID_SCAN_2: 0x21, PID_SCAN_3: 0x21, PID_SCAN_4: 0x21, PID_SCAN_5: 0x21,
             PID_SCAN_NEW: 0x21,
             PIDMAP_TX: 0x41, PIDMAP_23: 0x23, ECU_STATUS: 0x03, DMRMAP: 0x24,
@@ -666,14 +681,19 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
         ...(state.archive ? {
         historyLimit: 512,
         onSample(sample) {
-          sample.receivedAt = now();
+          sample.receivedAt ??= now();
           state.archive.sample(sample);
-          recordDiagnosticSample(sample, { variant: state.op?.variant || "", source: state.op?.source || "bridge" });
+          if (!isLiveVariant(state.op?.variant)) {
+            recordDiagnosticSample(sample, { variant: state.op?.variant || "", source: state.op?.source || "bridge" });
+          }
         },
         } : {}),
       });
     }
     if (parsed.type === "session_start" && !session.started) {
+      state.handshakeFailure = null;
+      session.replaying = false;
+      session.replayThrough = 0;
       session.sessionId = parsed.fields?.session_id ?? parsed.fields?.epoch ?? null;
       session.sequenceGaps ||= [];
       session.lastSeq = null;
@@ -708,9 +728,11 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     noteSessionLine(state.op.session, ingested);
     if (state.factoryProcedure?.status === "running") state.factoryProcedure.responseBytes = state.op.session.rx;
     try {
-      if (parsed.type === "rx" && state.cart) state.cart.pushRx(parsed.t_us, parsed.byte, now());
-      if (parsed.type === "rx_batch" && state.cart) {
-        for (const event of receivedEvents ?? parsed.events) state.cart.pushRx(event.t_us, event.byte, now());
+      if (state.cart && (parsed.type === "rx" || parsed.type === "rx_batch")) {
+        for (const event of receivedEvents ?? [parsed]) {
+          const backfill = session.replaying || (event.seq != null && event.seq <= session.replayThrough);
+          state.cart.pushRx(event.t_us, event.byte, receivedAt ?? now(), backfill);
+        }
       }
     } catch (error) {
       state.op.forceStatus = "INCOMPLETE";
@@ -746,9 +768,14 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       session.sequenceGaps ||= [];
       if (session.sequenceGaps.some(item => item.lost === gap.lost && item.from === gap.from && item.to === gap.to)) return gap;
       session.sequenceGaps.push(gap);
+      state.cart?.discontinuity?.();
     }
     state.archive?.recordGap?.(gap.lost, gap.from, gap.to);
     return gap;
+  }
+
+  function expiredSessionReason() {
+    return state.transport === "ble" ? "Bluetooth session expired or bridge reset" : "Wi-Fi session expired or bridge reset";
   }
 
   function handleResumeResult(resume) {
@@ -758,8 +785,8 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       state.resuming = false;
       state.recoveryDeadline = null;
       state.transportStatus = "connected";
-      state.archive?.line?.("EVENT recovery_denied reason=Wi-Fi_session_expired_or_bridge_reset");
-      finalize({ status: "INCOMPLETE", reason: "Wi-Fi session expired or bridge reset" });
+      state.archive?.line?.(`EVENT recovery_denied reason=${expiredSessionReason().replaceAll(" ", "_")}`);
+      finalize({ status: "INCOMPLETE", reason: expiredSessionReason() });
       return;
     }
     const bootId = resume.fields.boot_id ?? resume.fields.boot;
@@ -769,7 +796,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       state.resuming = false;
       state.recoveryDeadline = null;
       state.transportStatus = "connected";
-      finalize({ status: "INCOMPLETE", reason: "Wi-Fi session expired or bridge reset" });
+      finalize({ status: "INCOMPLETE", reason: expiredSessionReason() });
       return;
     }
     const lost = Number(resume.fields.gap || 0);
@@ -781,6 +808,8 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       const gap = recordSequenceGap(lost, from, to, "resume");
       if (gap?.to != null) session.lastSeq = gap.to;
     }
+    session.replaying = resume.fields.replay_v === "1";
+    session.replayThrough = Number(resume.fields.latest_seq || 0);
     state.resuming = false;
     state.recoveryDeadline = null;
     state.transportStatus = "connected";
@@ -791,9 +820,21 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     touch();
   }
 
-  function handleLine(line) {
+  function handleLine(line, receivedAt) {
     const parsed = parseLine(line);
-    recordBridgeRaw(parsed.raw, { source: state.op?.source || (state.transport === "demo" ? "simulation" : "bridge") });
+    if (parsed.type === "event" && parsed.raw === "EVENT replay_done complete=1" && state.op?.session) {
+      state.op.session.replaying = false;
+    }
+    if (parsed.type === "event" && parsed.raw.startsWith("EVENT handshake_failure ")) {
+      const { branch, ack_bytes, elapsed_ms, handshake_errors } = parsed.fields;
+      state.handshakeFailure = [branch, ack_bytes, elapsed_ms, handshake_errors].every(v => /^[a-z0-9_]{1,24}$/i.test(v || ""))
+        ? `Handshake · ${branch} · ${ack_bytes} bytes · ${elapsed_ms} ms · ${handshake_errors} serial errors` : null;
+    }
+    const skipDiagRaw = state.archive && isLiveVariant(state.op?.variant) &&
+      (parsed.type === "rx" || parsed.type === "rx_batch");
+    if (!skipDiagRaw) {
+      recordBridgeRaw(parsed.raw, { source: state.op?.source || (state.transport === "demo" ? "simulation" : "bridge") });
+    }
     state.archive?.line(parsed.raw);
     state.log.push(parsed.raw);
     if (state.archive && state.log.length > 2100) state.log.splice(0, state.log.length - 2000);
@@ -930,7 +971,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       return;
     }
     if (state.phase === "read" || state.phase === "stopping") {
-      ingestRead(parsed);
+      ingestRead(parsed, receivedAt);
       if (state.phase === "idle") return;
     }
     if (parsed.type === "stop" && state.phase === "stopping" && !state.op) {
@@ -965,6 +1006,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     if (state.phase !== "idle") return "busy";
     if (state.identity.helloOk !== true || state.identity.pinsOk !== true) return "bridge identity not verified";
     if (op.kind !== "live" && (!state.archive || state.archive.variant !== op.variant || state.archive.closed)) state.archive = null;
+    state.handshakeFailure = null;
     op.startedAt = now();
     op.source = state.transport === "demo" ? "simulation" : "bridge";
     state.restartOffer = false;
@@ -1112,7 +1154,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
         const sessionId = session.sessionId ?? session.epoch;
         if (bootId == null || sessionId == null) {
           state.resuming = false;
-          finalize({ status: "INCOMPLETE", reason: "Wi-Fi session expired or bridge reset" });
+          finalize({ status: "INCOMPLETE", reason: expiredSessionReason() });
           return { resumed: false };
         }
         state.message = "Rejoining the active live data session";
@@ -1122,7 +1164,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
       }
       if (connectionRecovered && state.op) {
         finalize({ status: isLiveVariant(state.op.variant) ? "INCOMPLETE" : "FAILED",
-          reason: isLiveVariant(state.op.variant) ? "Wi-Fi session expired or bridge reset" : "link lost" });
+          reason: isLiveVariant(state.op.variant) ? expiredSessionReason() : "link lost" });
       }
       state.link = "ready";
       state.deviceName = name;
@@ -1214,6 +1256,12 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
         touch();
         return { ok: false, error: compatibility.message };
       }
+      if (variant === "SMART" && (isDemo || !smartSupported(state.status))) {
+        return { ok: false, error: "Smart Dash requires a v38+ bridge with SMART v1." };
+      }
+      if (variant === "DASH" && (isDemo || !dashSupported(state.status))) {
+        return { ok: false, error: "DASH requires a connected v37+ bridge with the DASH v1 map." };
+      }
       if (variant === "ALL" && state.status?.fields?.live_all !== "1") {
         return { ok: false, error: "Continuous all-data capture requires bridge firmware v21 or newer." };
       }
@@ -1256,7 +1304,7 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     },
     resetIdle() {
       const fields = state.status?.fields || {};
-      const allowedFault = new Set(["0", "1", "2", "3", "4", "5", "15", "16"]);
+      const allowedFault = new Set(["0", "1", "2", "3", "4", "5", "15", "16", "19"]);
       if (state.review?.active) return { ok: false, error: "Exit offline review before a bridge operation" };
       if (state.phase !== "idle") return { ok: false, error: "busy" };
       if (state.transport === "ble" && !bleAuthConfirmed(state)) return { ok: false, error: "bridge authentication pending" };
@@ -1805,27 +1853,29 @@ export function createController({ now = () => Date.now(), send = () => {} } = {
     tick() {
       if (state.resuming && state.recoveryDeadline != null && now() >= state.recoveryDeadline) {
         state.resuming = false;
+        const reason = expiredSessionReason();
         state.recoveryDeadline = null;
         state.link = "disconnected";
         state.transportStatus = "disconnected";
         state.transport = "";
         state.deviceName = "";
         state.identity.auth = "";
-        state.archive?.line?.("EVENT recovery_timeout reason=Wi-Fi_session_expired_or_bridge_reset");
-        finalize({ status: "INCOMPLETE", reason: "Wi-Fi session expired or bridge reset" });
+        state.archive?.line?.(`EVENT recovery_timeout reason=${reason.replaceAll(" ", "_")}`);
+        finalize({ status: "INCOMPLETE", reason });
         return true;
       }
       if (state.resuming) return false;
       if (state.link === "reconnecting") {
         if (state.recoveryDeadline != null && now() >= state.recoveryDeadline) {
+          const reason = expiredSessionReason();
           state.recoveryDeadline = null;
           state.link = "disconnected";
           state.transportStatus = "disconnected";
           state.transport = "";
           state.deviceName = "";
           state.identity.auth = "";
-          state.archive?.line?.("EVENT recovery_timeout reason=Wi-Fi_session_expired_or_bridge_reset");
-          finalize({ status: "INCOMPLETE", reason: "Wi-Fi session expired or bridge reset" });
+          state.archive?.line?.(`EVENT recovery_timeout reason=${reason.replaceAll(" ", "_")}`);
+          finalize({ status: "INCOMPLETE", reason });
           return true;
         }
         return false;

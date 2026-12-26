@@ -16,15 +16,44 @@ export const LIVE3_PIDS = Object.freeze([
 ]);
 
 export const ALL_LIVE_PIDS = Object.freeze([...new Set([...LIVE_PIDS, ...LIVE2_PIDS, ...LIVE3_PIDS])]);
+
+// DASH v1 repeats both gauges in every assignable frame. Column three
+// keeps the load/throttle gates and both auxiliary instruments available.
+const DASH_AUX = [0x27, 0x0e, 0x10, 0x11];
+export const DASH_PIDS = Object.freeze([0, 0x01, 0x18, ...DASH_AUX]);
+export const DASH_MAP = Object.freeze(Array.from({length: 16}, (_, frame) =>
+  Object.freeze(frame ? [0x01, 0x18, DASH_AUX[(frame - 1) % 4]] : [0, 0, 0])));
 // Rows are frame IDs, columns are IW2..IW4. Must match live_all_map.h.
+// SMART v1 mirrors kSmartMap in dash_map.h.
+export const SMART_MAP = Object.freeze([
+  [0, 0, 0],
+  [1, 9, 16],
+  [24, 39, 17],
+  [1, 3, 4],
+  [24, 5, 6],
+  [1, 8, 12],
+  [24, 9, 13],
+  [1, 39, 15],
+  [40, 36, 37],
+  [24, 43, 42],
+  [1, 21, 26],
+  [24, 9, 27],
+  [1, 39, 46],
+  [24, 11, 14],
+  [1, 45, 7],
+  [24, 23, 38],
+].map(Object.freeze));
+export const SMART_PIDS = Object.freeze([...new Set(SMART_MAP.flat())]);
+
 export const ALL_LIVE_MAP = Object.freeze([
-  [0, 0, 0], [0x01, 0x24, 0x02], [0x0f, 0x25, 0x07],
-  [0x10, 0x2b, 0x12], [0x05, 0x2a, 0x13], [0x06, 0x15, 0x17],
-  [0x09, 0x1a, 0x26], [0x11, 0x1b, 0x30], [0x03, 0x2f, 0x32],
-  [0x04, 0x2e, 0x35], [0x0c, 0x0b, 0x36], [0x0d, 0x0e, 0x37],
-  [0x08, 0x2d, 0x38], [0x18, 0x01, 0x11], [0x27, 0x09, 0x15],
-  [0x28, 0x2a, 0x01],
+  [0, 0, 0], [0x01, 0x15, 0x1b], [0x18, 0x04, 0x24],
+  [0x09, 0x0d, 0x10], [0x27, 0x11, 0x0f], [0x26, 0x2a, 0x06],
+  [0x08, 0x0e, 0x05], [0x0c, 0x1a, 0x03], [0x01, 0x15, 0x28],
+  [0x18, 0x04, 0x1b], [0x09, 0x0d, 0x24], [0x27, 0x11, 0x2b],
+  [0x26, 0x2a, 0x2d], [0x08, 0x0e, 0x17], [0x0c, 0x1a, 0x25],
+  [0x07, 0x2e, 0x0b],
 ].map((row) => Object.freeze(row)));
+export const ALL_ACTIVE_PIDS = Object.freeze([...new Set(ALL_LIVE_MAP.flat())]);
 
 export const BITMAP_BITS = {
   BITMAP_0: {
@@ -197,6 +226,8 @@ export function readingLabel(name, summary, { manual = true } = {}) {
 
 export function pidSetForVariant(variant) {
   if (variant === "ALL") return ALL_LIVE_MAP;
+  if (variant === "SMART") return SMART_MAP;
+  if (variant === "DASH") return DASH_MAP;
   if (variant === "LIVE3") return LIVE3_PIDS;
   if (variant === "LIVE2") return LIVE2_PIDS;
   if (variant === "LIVE") return LIVE_PIDS;
@@ -247,14 +278,15 @@ export function formatValue(value) {
   return String(rounded);
 }
 
+const UNIT_BY_NAME = new Map(Object.values(PIDS).map(([name, unit]) => [name, unit]));
 export function rowsToCsv(rows, { unitSystem = "metric" } = {}) {
   const combined = rows.some((row) => row.segment != null);
   const lines = ["t_s,pid,raw,value,unit,display_value,display_unit" +
     (combined ? ",segment,group,segment_t_s,sample_status,time_basis" : "")];
   for (const row of rows) {
-    const spec = Object.values(PIDS).find(([name]) => name === row.name);
+    const unit = UNIT_BY_NAME.get(row.name);
     const view = displayReading(row.name, row.value, { unitSystem });
-    lines.push(`${row.t},${row.name},${row.raw},${row.value},${spec?.[1] ?? ""},${formatValue(view.value)},${view.unit}` +
+    lines.push(`${row.t},${row.name},${row.raw},${row.value},${unit ?? ""},${formatValue(view.value)},${view.unit}` +
       (combined ? `,${row.segment},${row.variant},${row.source_t},${row.validity},host-arrival-aligned` : ""));
   }
   return lines.join("\n") + "\n";

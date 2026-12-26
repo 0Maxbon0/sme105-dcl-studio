@@ -127,10 +127,20 @@ test('read lock is current, safe, authenticated and never issues ARM or a retry'
     h.advance(100000); h.c.tick();
     assert.equal(h.sent.some(cmd => /^(ARM_|READ_|REBOOT|RESET)/.test(cmd)), false);
   }
-  for (const edit of [s => s.replace('stage=0', 'stage=2'), s => s.replace('transport_lost=0', 'transport_lost=1'), s => s.replace('DE=LOW', 'DE=HIGH'), s => s.replace('out_overflow=0', 'out_overflow=1'), s => s.replace('fault=0', 'fault=11')]) {
+  for (const edit of [s => s.replace('stage=0', 'stage=2'), s => s.replace('DE=LOW', 'DE=HIGH'), s => s.replace('out_overflow=0', 'out_overflow=1'), s => s.replace('fault=0', 'fault=11')]) {
     const h = harness(); h.c.requestVehicle('LIVE'); h.c.handleLine(edit(status().replace('read_used=0', 'read_used=1')));
     assert.notEqual(h.c.state.lastSession.verdict.status, 'BRIDGE_READ_ALREADY_USED');
     assert.equal(h.sent.some(cmd => cmd.startsWith('ARM_')), false);
+  }
+  {
+    // Idle BLE transport_lost is diagnostic only and must not block a safe idle bridge.
+    const h = harness(); h.c.requestVehicle('LIVE');
+    h.c.handleLine(status().replace('transport_lost=0', 'transport_lost=1'));
+    assert.equal(h.sent.at(-1), 'ARM_LIVE');
+    // read_used=1 with transport_lost=1 still reports BRIDGE_READ_ALREADY_USED cleanly.
+    const locked = harness(); locked.c.requestVehicle('LIVE');
+    locked.c.handleLine(status().replace('read_used=0', 'read_used=1').replace('transport_lost=0', 'transport_lost=1'));
+    assert.equal(locked.c.state.lastSession.verdict.status, 'BRIDGE_READ_ALREADY_USED');
   }
   for (const stale of [false, true]) {
     const h = harness(); h.c.requestVehicle('LIVE'); h.c.handleLine(status());

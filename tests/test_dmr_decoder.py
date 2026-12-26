@@ -82,18 +82,22 @@ class DmrDecoderTests(unittest.TestCase):
             {"address": 0x0107, "lastByte": 0x6D, "changed": True},
             {"address": 0x0108, "lastByte": 0xC0, "changed": False},
             {"address": 0x0109, "lastByte": 0x21, "changed": False},
+            {"address": 0x0110, "lastByte": 0x00, "changed": True},
+            {"address": 0x0111, "lastByte": 0x52, "changed": True},
             {"address": 0x0118, "lastByte": 0xC0, "changed": True},
             {"address": 0x0119, "lastByte": 0x2C, "changed": True},
         ])
         self.assertIn("Candidate 10-bit 8061 A/D interpretation — unverified", ad["evidenceStatus"])
-        self.assertEqual(len(ad["pairs"]), 3)
+        self.assertEqual(len(ad["pairs"]), 4)
         self.assertEqual(ad["pairs"][0]["count10"], 438)
         self.assertAlmostEqual(ad["pairs"][0]["volts"], 438 * 5.0 / 1024.0)
         self.assertTrue(ad["pairs"][0]["changed"])
         self.assertEqual(ad["pairs"][0]["correlationLabel"], "Unverified candidate")
         self.assertEqual(ad["pairs"][1]["count10"], 135)
         self.assertIn("IOCC (PID 0x2E)", ad["pairs"][1]["correlationLabel"])
-        self.assertIn("ITP (PID 0x09)", ad["pairs"][2]["correlationLabel"])
+        self.assertEqual(ad["pairs"][2]["count10"], 328)
+        self.assertIn("IEGR (PID 0x07)", ad["pairs"][2]["correlationLabel"])
+        self.assertIn("ITP (PID 0x09)", ad["pairs"][3]["correlationLabel"])
 
     def test_decode_pid_scan_blocks_highlights_new_nonzero_pids(self):
         load = _timed_block(0x41, lambda _fid: [])

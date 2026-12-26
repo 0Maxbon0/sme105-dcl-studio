@@ -5,7 +5,7 @@ import { EXPECTED_HELLO, EXPECTED_PINS, parseLine } from "../js/protocol.js";
 
 const SAFE_STATUS = "STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 transport_lost=0 out_overflow=0 usb_skipped=0 armed=NONE fault=0 fw=27";
 
-function harness() {
+function harness(transport = "wifi") {
   let clock = 10_000;
   const writes = [];
   const archive = {
@@ -20,7 +20,7 @@ function harness() {
     finish(verdict) { this.closed = true; this.verdict = verdict; return Promise.resolve(); },
   };
   const controller = createController({ now: () => clock, send: command => writes.push(command) });
-  controller.onConnected("SME105 test bridge", "wifi");
+  controller.onConnected("SME105 test bridge", transport);
   controller.handleLine("AUTH OK");
   controller.handleLine(EXPECTED_HELLO);
   controller.handleLine(EXPECTED_PINS);
@@ -36,6 +36,21 @@ function harness() {
     advance(milliseconds) { clock += milliseconds; },
   };
 }
+test("v36 retains replay identity until the ordered completion event", () => {
+  const { controller } = harness();
+  controller.onDisconnected();
+  controller.onConnected("SME105 test bridge","wifi");
+  controller.handleLine("RESUME OK boot_id=77 session_id=31 gap=0 latest_seq=102 replay_v=1");
+  const session=controller.state.op.session;
+  assert.equal(session.replaying,true);
+  controller.handleLine("RXB t_us=1500 seq_start=101 data=1234 dt=0,1040");
+  assert.equal(session.lastSeq,102);
+  assert.equal(session.replaying,true);
+  controller.handleLine("EVENT replay_done complete=1");
+  assert.equal(session.replaying,false);
+  controller.handleLine("EVENT handshake_failure branch=deadline ack_bytes=11 elapsed_ms=502 handshake_errors=0");
+  assert.match(controller.state.handshakeFailure,/deadline · 11 bytes/);
+});
 
 test("identical active connection reattaches without commands or state replacement", () => {
   const h = harness();
@@ -155,6 +170,16 @@ test("recovery deadline finalizes incomplete with raw evidence and leaves no fab
   assert.match(h.controller.state.lastSession.verdict.reasons.join(" "), /Wi-Fi session expired or bridge reset/);
   assert.ok(h.archive.lines.some(line => line.includes("recovery_timeout")));
   assert.equal(h.archive.lines.some(line => line.startsWith("END ")), false);
+});
+
+test("a Bluetooth recovery deadline preserves the transport in the verdict and transcript", async () => {
+  const h = harness("ble");
+  h.controller.onDisconnected();
+  h.advance(30_000);
+  h.controller.tick();
+  await h.archive.finished;
+  assert.ok(h.controller.state.lastSession.verdict.reasons.includes("Bluetooth session expired or bridge reset"));
+  assert.ok(h.archive.lines.includes("EVENT recovery_timeout reason=Bluetooth_session_expired_or_bridge_reset"));
 });
 
 test("a silent RESUME response also expires as incomplete after the recovery window", async () => {

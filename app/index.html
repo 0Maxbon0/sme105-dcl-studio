@@ -12,7 +12,9 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=24">
+  <link rel="stylesheet" href="styles.css?v=26">
+  <link rel="stylesheet" href="discovery.css">
+  <link rel="stylesheet" href="cluster.css">
 </head>
 <body>
   <section id="startup-screen" class="startup-screen" aria-label="Starting EscortScope">
@@ -60,25 +62,24 @@
   </div>
   <main>
     <section id="view-live" class="view">
+      <p id="stream-quality" class="help" hidden></p>
       <section class="vehicle-hero" aria-label="Supported vehicle">
         <div class="vehicle-copy"><span class="section-kicker">VEHICLE / DCL</span><h2>Ford Escort <span class="vehicle-year">1998</span></h2><p>SME-105 · EEC-IV</p></div>
         <img src="icons/escort-profile.svg" class="vehicle-art" alt="">
       </section>
+      <button type="button" id="cluster-open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="23" height="23" aria-hidden="true"><path d="M3 18a10 10 0 1 1 18 0H3Zm9-4 5-6M5 10l2 1m5-6v2m7 5h-2"/><circle cx="12" cy="14" r="1"/></svg> Instrument cluster <span aria-hidden="true">›</span></button>
       <p id="live-banner" class="banner" hidden></p>
+      <button id="live-reboot-btn" type="button" class="secondary" hidden>Reboot bridge</button>
       <section id="ecu-status-live" class="recording-panel ecu-status-strip" aria-label="ECU Status (IW1) Live"><h3>ECU Status (IW1)</h3><p class="help">No IW1 status blocks observed in this capture.</p></section>
       <section class="live-controls" aria-label="Start live diagnostics">
         <div class="capture-heading"><h2>Live diagnostics</h2><span class="subtle-tag"><span class="local-dot"></span> Local recording</span></div>
         <label class="stack dataset-native" for="live-set">Data set<select id="live-set">
-          <option value="LIVE">Engine</option>
-          <option value="LIVE2">Idle & switches</option>
-          <option value="LIVE3">Air sensor & spark</option>
-          <option value="ALL">My diagnostics · ALL</option>
+          <option value="ALL">ALL · Balanced 29 channels (5.6 Hz)</option>
+          <option value="SMART">SMART · High-rate RPM &amp; Speed (20 Hz)</option>
         </select></label>
         <div id="dataset-choices" class="dataset-choices" role="group" aria-label="Data set" hidden>
-          <button type="button" data-dataset="LIVE" aria-pressed="false">Engine</button>
-          <button type="button" data-dataset="LIVE2" aria-pressed="false">Idle</button>
-          <button type="button" data-dataset="LIVE3" aria-pressed="false">Air / spark</button>
-          <button type="button" data-dataset="ALL" aria-pressed="false">All</button>
+          <button type="button" data-dataset="ALL" aria-pressed="true">ALL · 29 (5.6 Hz)</button>
+          <button type="button" data-dataset="SMART" aria-pressed="false">SMART · 20 Hz</button>
         </div>
         <button id="live-start" type="button" class="primary" data-str="startLive"></button>
         <details class="dataset-explanation"><summary>About this data set</summary><p id="live-set-help" class="help"></p></details>
@@ -100,6 +101,15 @@
           <label class="stack">Recording position<input id="review-position" type="range" min="0" max="0" step="0.001" value="0"></label>
           <output id="review-clock">0.0s / 0.0s</output>
         </div>
+      </details>
+      <details id="switch-test-panel" class="recording-panel dashboard-recording" aria-label="Guided switch and sensor test"><summary>Guided Switch &amp; Sensor Test <span id="switch-test-count" class="tag">0/5</span></summary>
+        <p id="switch-test-status" class="help" role="status">Start live diagnostics with ALL (29 active channels), then tap Start on each step while performing the action.</p>
+        <div class="switch-test-toolbar">
+          <button id="switch-test-select-all" type="button" class="secondary" hidden>Select ALL (29 channels)</button>
+          <button id="switch-test-export" type="button" disabled>Export report · JSON</button>
+          <button id="switch-test-clear" type="button" disabled>Clear results</button>
+        </div>
+        <div id="switch-test-steps" class="switch-test-steps"></div>
       </details>
       <section id="dashboard-overview" class="dashboard-overview" aria-label="Selected dashboard">
         <section id="pinned-section" class="pinned-section">
@@ -363,7 +373,7 @@
           <section class="product-about"><img class="about-product-icon" src="icons/icon.svg" alt=""><div><h3>EscortScope</h3><p class="help">Ford Escort SME-105 / EEC-IV diagnostics</p></div></section>
           <div class="about-owner"><img class="owner-logo logo-light" src="brand/logos/basita-ar-light.svg" alt="بسيطة" lang="ar"><img class="owner-logo logo-dark" src="brand/logos/basita-ar-dark.svg" alt="بسيطة" lang="ar"><div><strong>Developed by Basita</strong><p class="help">Independent Ford Escort SME-105 / EEC-IV diagnostic research. Not affiliated with Ford.</p></div></div>
           <details class="settings-subdetail"><summary>Basita motion &amp; sound</summary><p class="help">The official loading motion appears only while a connection is pending. Sound is silent by default. Preview the original sonic identity here.</p><div class="sound-preview"><button id="preview-brand-sound" type="button">Play signature</button><audio id="brand-sound" preload="none" src="brand/audio/basita-resolution-micro.mp3"></audio><span id="brand-sound-status" role="status" class="help"></span></div></details>
-          <p class="about-version-line"><span data-str="aboutVersion"></span> <strong id="about-version">2.3.3</strong></p>
+          <p class="about-version-line"><span data-str="aboutVersion"></span> <strong id="about-version">2.13.0</strong></p>
           <details class="settings-subdetail">
             <summary>Demo Mode Simulation</summary>
             <label class="check"><input id="demo-toggle" type="checkbox"> <span data-str="demoOn"></span></label>
@@ -622,6 +632,26 @@
         <summary>Analysis &amp; Reverse Engineering</summary>
         <p class="help">History → Select Recording → Inspect Frames → Compare → Export Analysis. Inspection and notes are stored separately from the raw recording.</p>
         <label class="stack" for="analysis-recording-select">Saved recording<select id="analysis-recording-select"><option value="">Select a saved recording…</option></select></label>
+        <details id="discovery-workspace" class="recording-panel">
+          <summary>Smart Discovery · offline</summary>
+          <p class="help">Inspect the selected recording and optional comparison below, or scan local history. Live uses saved CSV. PID and RAM scans use original frames. Values are raw counts.</p>
+          <label class="check"><input type="checkbox" id="discover-all"> Analyze all eligible recordings</label>
+          <div class="recording-export-actions">
+            <button id="discover-start" type="button" class="primary">Analyze signals</button>
+            <button id="discover-stop" type="button" hidden>Stop analysis</button>
+          </div>
+          <p id="discover-status" role="status" class="help">Ready to analyze.</p>
+          <div id="discover-views" class="recording-export-actions">
+            <button type="button" data-focus="all" aria-pressed="true">All signals</button>
+            <button type="button" data-focus="idle" aria-pressed="false">Idle</button>
+            <button type="button" data-focus="fuel" aria-pressed="false">Fuel</button>
+            <button type="button" data-focus="ram" aria-pressed="false">RAM map</button>
+          </div>
+          <label class="stack">Find a signal or address<input type="search" id="discover-filter" placeholder="PID 1C, RAM 011C, BITMAP"></label>
+          <label class="check"><input type="checkbox" id="discover-changed"> Varying only</label>
+          <div id="discover-results"></div>
+          <p class="help">Expand a channel for evidence by run. Correlations require 12 paired samples in a valid recording, with |r| ≥ 0.70. Relationships and RAM labels are hypotheses. Switch times use recording seconds.</p>
+        </details>
         <section id="analysis-notes-card" class="recording-panel" aria-label="Editable recording notes">
           <h3>Recording notes</h3>
           <div class="row">
@@ -735,7 +765,35 @@
     </section>
     <button id="ignition-review" type="button" hidden>Ignition confirmation pending · Review</button>
   </div>
+  <dialog id="cluster" aria-label="Escort instrument cluster">
+    <div class="ic-shell">
+      <div class="ic-header">
+        <button id="ic-back" type="button" aria-label="Exit instruments">‹ <span>Live</span></button>
+        <div id="ic-brand" class="ic-brand"><b>ESCORT</b> <small>1.6 ZETEC</small></div>
+        <button type="button" id="ic-sweep" hidden>Play gauges</button>
+        <button id="ic-turn" type="button" aria-label="Rotate instruments" title="Rotate instruments"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="7" y="4" width="10" height="16" rx="2" transform="rotate(40 12 12)"/><path d="M2 11a10 10 0 0 1 7-9M4 2h5v5M22 13a10 10 0 0 1-7 9m5 0h-5v-5"/></svg></button>
+      </div>
+      <div class="ic-status"><span id="ic-source"></span><span id="ic-age"></span></div>
+      <div class="ic-faces">
+        <div id="ic-rpm" class="ic-dial"></div>
+        <div id="ic-signal"><div id="ic-lamps" aria-hidden="true"></div><div id="ic-gear-row"><span id="ic-gear" class="ic-gear" aria-label="Estimated gear">—</span><strong id="ic-shift"></strong></div></div>
+        <div id="ic-speed" class="ic-dial"></div>
+      </div>
+      <div class="ic-aux">
+        <div>COOLANT <strong id="ic-ect">—</strong></div>
+        <div>SUPPLY <strong id="ic-vbat">—</strong></div>
+        <div>LOAD <strong id="ic-load">—</strong></div>
+      </div>
+      <div class="ic-footer">
+        <button type="button" id="ic-mode" aria-label="Change Smart Shift driving mode">LIGHT</button>
+        <button type="button" id="ic-target" aria-label="Change RPM reminder"></button>
+        <span id="ic-info">Passenger only</span>
+        <button type="button" id="ic-preview">Preview</button>
+        <button type="button" id="ic-stop" hidden>Stop</button>
+      </div>
+    </div>
+  </dialog>
   <script src="vendor/jszip.min.js"></script>
-  <script type="module" src="js/app.js?v=36" onerror="document.getElementById('startup-status').textContent='Could not load the application.';document.getElementById('startup-retry').hidden=false"></script>
+  <script type="module" src="js/app.js?v=45" onerror="document.getElementById('startup-status').textContent='Could not load the application.';document.getElementById('startup-retry').hidden=false"></script>
 </body>
 </html>

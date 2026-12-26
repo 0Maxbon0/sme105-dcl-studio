@@ -48,6 +48,8 @@ VARIANT_WORDS = {
     "LIVE2": "21F6",
     "LIVE3": "21F6",
     "ALL": "21F6",
+    "DASH": "21F6",
+    "SMART": "21F6",
     "PID_VALUES": "21F6",
     "PIDMAP": "005E",
     "PIDMAP_ALT": "004E",

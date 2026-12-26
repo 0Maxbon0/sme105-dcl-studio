@@ -41,7 +41,7 @@ int main() {
             "import { ALL_LIVE_MAP } from './app/js/pids.js'; console.log(JSON.stringify(ALL_LIVE_MAP.flat()));"
         ], cwd=ROOT, text=True))
         self.assertEqual(values, browser)
-        self.assertEqual(len(set(values) - {0}), 39)
+        self.assertEqual(len(set(values) - {0}), 29)
 
     def test_packed_recorder_preserves_exact_bytes_and_original_transcript(self):
         wire = b"RXB t_us=100 data=00F8A5 dt=0,1042,2500\n"
@@ -89,7 +89,7 @@ int main() {
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(decoder.decode(cap, csv), 0)
             rows = [r.split(',') for r in csv.read_text().splitlines()[1:]]
-        self.assertEqual(len({r[1] for r in rows}), 39)
+        self.assertEqual(len({r[1] for r in rows}), 29)
         self.assertGreater(min(float(r[0]) for r in rows), .36)
         for row in rows:
             name, raw = row[1], int(row[2])

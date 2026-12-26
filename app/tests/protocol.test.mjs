@@ -271,7 +271,7 @@ test("PID map transmit is the firmware one-shot and capture watchdogs match firm
   const margin = CAPTURE_WATCHDOG_MARGIN_MS;
   const expectTimeout = {
     "0E": 10000, A4: 10000, KOEO: 60000, KOEO_ALT: 60000, KOER: 240000,
-    LIVE: 180 * 60 * 1000, LIVE2: 180 * 60 * 1000, LIVE3: 180 * 60 * 1000, ALL: 180 * 60 * 1000,
+    LIVE: 180 * 60 * 1000, LIVE2: 180 * 60 * 1000, LIVE3: 180 * 60 * 1000, ALL: 180 * 60 * 1000, DASH: 180 * 60 * 1000, SMART: 180 * 60 * 1000,
     CLR: 4000, CLEAR_A1: 4000, CLEAR_F4: 4000,
     MEM: 10000, MEM_OFF0: 10000, MEM_SINGLE: 10000, MEM_PARITY: 10000,
     OFF: 8000, PIDMAP_TX: 5000, PID_VALUES: 10000, ECU_STATUS: 10000,

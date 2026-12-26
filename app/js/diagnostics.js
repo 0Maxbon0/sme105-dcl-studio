@@ -4,8 +4,8 @@ import { PIDS } from "./pids.js";
 
 const DB_NAME = "sme105-diagnostics";
 const DB_VERSION = 1;
-const WRITE_BATCH_SIZE = 128;
-const MAX_PENDING_WRITES = 4096;
+const WRITE_BATCH_SIZE = 512;
+const MAX_PENDING_WRITES = 16384;
 const WRITE_FLUSH_MS = 80;
 let database;
 let run = null;
@@ -101,8 +101,15 @@ function queueOperation(operation) {
   if (!run || storageError) return Promise.resolve(false);
   const result = new Promise(resolve => { operation.resolve = resolve; });
   if (pendingWrites.length >= MAX_PENDING_WRITES) {
-    stopQueue(new Error(`Diagnostic journal backlog reached ${MAX_PENDING_WRITES} writes; capture stopped to protect readings.`), [operation]);
-    return result;
+    const dropIdx = pendingWrites.findIndex(item =>
+      item.stores?.length === 1 && (item.stores[0] === "raw" || item.stores[0] === "samples"));
+    if (dropIdx >= 0) {
+      const [dropped] = pendingWrites.splice(dropIdx, 1);
+      dropped.resolve?.(false);
+    } else {
+      stopQueue(new Error(`Diagnostic journal backlog reached ${MAX_PENDING_WRITES} writes; diagnostic journaling paused.`), [operation]);
+      return result;
+    }
   }
   pendingWrites.push(operation);
   if (pendingWrites.length >= WRITE_BATCH_SIZE) void flushDiagnosticQueue();
@@ -303,14 +310,16 @@ export async function recentDiagnosticEvents(limit = 100) {
 export function currentDiagnosticRun() { return run; }
 
 /** History views must not load the potentially hours-long raw/sample stores. */
-export async function diagnosticHistory(store = "events") {
+export async function diagnosticHistory(store = "events", warningKey) {
   if (!["events", "warnings"].includes(store)) throw new Error("Unsupported history store");
   await flushDiagnosticQueue();
   const database = await db();
   const rows = await new Promise((resolve, reject) => {
-    const request = database.transaction(store).objectStore(store).getAll();
+    const records = database.transaction(store).objectStore(store);
+    const request = store === "warnings" && warningKey !== undefined ? records.index("key").getAll(warningKey) : records.getAll();
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
-  return [...rows, ...unsaved[store]];
+  const fallback = store === "warnings" && warningKey !== undefined ? unsaved.warnings.filter(w => w.key === warningKey) : unsaved[store];
+  return [...rows, ...fallback];
 }

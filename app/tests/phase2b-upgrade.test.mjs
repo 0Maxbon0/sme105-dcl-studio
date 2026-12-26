@@ -22,8 +22,8 @@ function connected(fault = "0") {
   return { controller, sent };
 }
 
-test("App 2.3.3 exposes v32/v33/v34 fixed read profiles and enforces firmware minimums", () => {
-  assert.equal(VERSION, "2.3.3");
+test("App 2.13.0 exposes v32/v33/v34 fixed read profiles and enforces firmware minimums", () => {
+  assert.equal(VERSION, "2.13.0");
   assert.equal(COMMAND_CATALOGUE.PID_SCAN_NEW.requiredFirmwareVersion, 34);
   assert.equal(firmwareCompatibility(COMMAND_CATALOGUE.PID_SCAN_NEW, "33").supported, false);
   assert.equal(firmwareCompatibility(COMMAND_CATALOGUE.PID_SCAN_NEW, "34").supported, true);
@@ -88,10 +88,12 @@ test("passive capture and RESET_IDLE reject offline review and unverified BLE id
   assert.deepEqual(unauthenticated.sent, []);
 });
 
-test("OBSERVE stays firmware-gated and RESET_IDLE rejects fault 19", () => {
+test("OBSERVE stays firmware-gated and RESET_IDLE allows rearmable fault 19", () => {
   const latched = connected("19");
-  assert.equal(latched.controller.resetIdle().ok, false);
-  assert.equal(latched.sent.includes("RESET_IDLE"), false);
+  assert.equal(latched.controller.resetIdle().ok, true);
+  assert.equal(latched.sent.at(-1), "RESET_IDLE");
+  const fatal = connected("11");
+  assert.equal(fatal.controller.resetIdle().ok, false);
   const allowed = connected("4");
   assert.equal(allowed.controller.resetIdle().ok, true);
   assert.equal(allowed.sent.at(-1), "RESET_IDLE");
@@ -190,8 +192,11 @@ test("Bridge profile displays from STATUS and RESET_IDLE is enabled only for saf
     assert.equal(document.getElementById("reset-idle-btn").disabled, false);
     state.status.fields.fault = "19";
     renderSettings(state);
+    assert.equal(document.getElementById("reset-idle-btn").disabled, false);
+    state.status.fields.fault = "11";
+    renderSettings(state);
     assert.equal(document.getElementById("reset-idle-btn").disabled, true);
-    assert.match(document.getElementById("reset-idle-help").textContent, /fault 19.*Reboot is required/);
+    assert.match(document.getElementById("reset-idle-help").textContent, /fault 11.*Reboot is required/);
   } finally {
     dom.window.close(); globalThis.window = oldWindow; globalThis.document = oldDocument;
   }

@@ -12,7 +12,7 @@ export function noResponseFromStart(session, result, operatorStop, override = nu
 export const IGNITION_QUESTION = "Live data stopped because the ECU is no longer responding. Did you switch off the ignition yourself?";
 export function ignitionConfirmationNeeded(session, result, op, override) {
   return result.source === "bridge" && result.kind === "live" &&
-    ["LIVE", "LIVE2", "LIVE3", "ALL"].includes(result.variant) && !op?.operatorStop &&
+    ["LIVE", "LIVE2", "LIVE3", "ALL", "DASH", "SMART"].includes(result.variant) && !op?.operatorStop &&
     session?.end?.reason === 19 && session.rx > 0 && result.totalRows > 0 &&
     result.verdict?.witnessStatus === "SESSION_BOUND" && !result.parityRejects &&
     session.rx === session.end.ro_bytes && session.end.ro_lost === 0 &&

@@ -42,9 +42,10 @@ class LiveRxSilenceSourceTests(unittest.TestCase):
         # A real ISR header failure continues using its original reason.
         isr = sketch.split("void IRAM_ATTR observeHeader(", 1)[1].split("void IRAM_ATTR uart1ISR", 1)[0]
         self.assertIn("faultISR(CART_HEADER)", isr)
-        # Silence is not an allowed retry/re-arm reason.
+        # Silence never proved a bad TX/DE path, so v39 allows explicit host re-arm
+        # after shutdown (DE=LOW, no_auto_retry=1).
         rearm = sketch.split("constexpr bool faultAllowsRearm(", 1)[1].split("}", 1)[0]
-        self.assertNotIn("RX_SILENCE", rearm)
+        self.assertIn("RX_SILENCE", rearm)
 
     def test_actual_source_guard_requires_five_seconds_without_rx(self):
         if not shutil.which("g++"):
@@ -170,7 +171,7 @@ void checkSilenceShutdown() {
   assert(!sessionRetained && sessionDetachedAtMs == 0 && !telemetryReplayActive);
   assert(!deHigh && !slotTimerOn && !deTimerOn && !slotArmed && !slotInFlight);
   assert(!nativeOpen && !referenceOpen && !UART2.int_ena.tx_done);
-  assert(!faultAllowsRearm(failure));
+  assert(faultAllowsRearm(failure));
   assert(out.text.find("FAULT reason=19 cause=RX_SILENCE no_auto_retry=1 DE=LOW") != std::string::npos);
   assert(out.text.find("EVENT live_rx_stop_state next_frame=6") != std::string::npos);
 }

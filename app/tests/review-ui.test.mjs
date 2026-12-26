@@ -108,8 +108,8 @@ test('real dashboard DOM selects older/newer recordings, plays/seeks, shows norm
   assert.equal($('review-open').disabled,true);
   state.op=null; paint();
   assert.equal(controller.requestVehicle('LIVE').ok,false); assert.deepEqual(commands,[]);
-  $('live-set').value='LIVE3'; paint();
-  assert.equal(card(),null); assert.equal($('throttle-percent-card'),null); // LIVE3 does not request ITP.
+  $('live-set').value='SMART'; paint();
+  assert.ok(card());
   $('live-set').value='ALL'; paint();
   assert.ok(card());
   // The same selection restores without a calibration profile or a vehicle operation.

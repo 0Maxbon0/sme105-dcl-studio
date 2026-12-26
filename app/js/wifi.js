@@ -338,7 +338,8 @@ export class WifiTransport {
     // as { data } / { chunk }. Plain strings without delimiters are framed lines.
     if (event && typeof event === "object" && typeof event.line === "string") {
       const line = event.line.replace(/\r?\n$/, "");
-      this.handlers.onLine(line);
+      if (Number.isSafeInteger(event.receivedAt)) this.handlers.onLine(line, event.receivedAt);
+      else this.handlers.onLine(line);
       return;
     }
 

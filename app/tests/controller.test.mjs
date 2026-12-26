@@ -564,16 +564,20 @@ test("operator reboot requires a fresh safe STATUS and never clears a latch auto
   }
 });
 
-test("vehicle preflight keeps a zero-counter gate and offers reboot when only lifetime counters fail", () => {
+test("vehicle preflight allows diagnostic BLE transport_lost and offers reboot on out_overflow", () => {
   const {controller,sent}=harness();identify(controller,{pass:'1'});
   assert.equal(controller.requestVehicle('LIVE').ok,true);
   controller.handleLine('STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 armed=NONE out_overflow=0 transport_lost=2 usb_skipped=0 fw=32');
-  assert.equal(sent.some(c=>c.startsWith('ARM_')||c==='TX2_BENCH'),false);
+  assert.equal(sent.at(-1),'ARM_LIVE');
+  controller.requestStop();
+  controller.handleLine('EVENT stop=idle DE=LOW');
+  assert.equal(controller.requestVehicle('LIVE').ok,true);
+  controller.handleLine('STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 armed=NONE out_overflow=1 transport_lost=2 usb_skipped=0 fw=32');
   assert.equal(controller.state.restartOffer,true);
-  assert.match(controller.state.message,/transport_lost=2/);
+  assert.match(controller.state.message,/out_overflow=1/);
   assert.match(controller.state.message,/Reboot bridge/);
   assert.equal(controller.requestReboot().ok,true);
-  controller.handleLine('STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 armed=NONE out_overflow=0 transport_lost=2 usb_skipped=0 fw=32');
+  controller.handleLine('STATUS SME105_USB_BRIDGE_V1 stage=0 DE=LOW auto_tx=0 gate4=1 tx2_bench_pass=1 read_used=0 fault=0 armed=NONE out_overflow=1 transport_lost=2 usb_skipped=0 fw=32');
   assert.equal(sent.at(-1),'REBOOT');
 });
 

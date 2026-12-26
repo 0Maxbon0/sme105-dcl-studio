@@ -27,18 +27,18 @@ LIVE2_PIDS = (0x00, 0x01, 0x24, 0x25, 0x2B, 0x09, 0x2A, 0x15,
 LIVE3_PIDS = (0x00, 0x01, 0x02, 0x07, 0x12, 0x13, 0x17, 0x26,
               0x30, 0x32, 0x35, 0x36, 0x37, 0x38, 0x11, 0x04)
 ALL_LIVE_MAP = (
-    (0,0,0), (0x01,0x24,0x02), (0x0F,0x25,0x07), (0x10,0x2B,0x12),
-    (0x05,0x2A,0x13), (0x06,0x15,0x17), (0x09,0x1A,0x26),
-    (0x11,0x1B,0x30), (0x03,0x2F,0x32), (0x04,0x2E,0x35),
-    (0x0C,0x0B,0x36), (0x0D,0x0E,0x37), (0x08,0x2D,0x38),
-    (0x18,0x01,0x11), (0x27,0x09,0x15), (0x28,0x2A,0x01),
+    (0,0,0), (0x01,0x15,0x1B), (0x18,0x04,0x24), (0x09,0x0D,0x10),
+    (0x27,0x11,0x0F), (0x26,0x2A,0x06), (0x08,0x0E,0x05),
+    (0x0C,0x1A,0x03), (0x01,0x15,0x28), (0x18,0x04,0x1B),
+    (0x09,0x0D,0x24), (0x27,0x11,0x2B), (0x26,0x2A,0x2D),
+    (0x08,0x0E,0x17), (0x0C,0x1A,0x25), (0x07,0x2E,0x0B),
 )
-# LHBH1 13-31/32 bitmap definitions (bit index within the 12-bit value).
+# LHBH1 13-31/32 & community wiki bitmap definitions (bit index within 12-bit value; vehicle unverified).
 BITMAP_BITS = {
     "BITMAP_0": {6: "not in neutral/park", 7: "fuel pump on",
                  10: "canister purge active", 11: "A/C clutch disengaged"},
     "BITMAP_1": {0: "closed loop fuel", 1: "power steering switch closed",
-                 2: "A/C selected", 4: "IDM input high", 5: "AM1 on", 6: "AM2 on",
+                 3: "A/C selected", 4: "IDM input high", 5: "AM1 on", 7: "AM2 on",
                  8: "overdrive cancel"},
 }
 SLOT_US = 2500
@@ -97,8 +97,20 @@ PIDS = {
 }
 
 
+DASH_MAP = ((0, 0, 0),) + tuple(
+    (0x01, 0x18, (0x27, 0x0E, 0x10, 0x11)[i % 4]) for i in range(15)
+)
+SMART_MAP = ((0, 0, 0), (1, 9, 16), (24, 39, 17), (1, 3, 4), (24, 5, 6), (1, 8, 12), (24, 9, 13), (1, 39, 15), (40, 36, 37), (24, 43, 42), (1, 21, 26), (24, 9, 27), (1, 39, 46), (24, 11, 14), (1, 45, 7), (24, 23, 38))
+SMART_MARKER = re.compile(r"(?:variant=|live_pid_map set=)SMART(?:\s|$)")
+DASH_MARKER = re.compile(r"(?:variant=|live_pid_map set=)DASH(?:\s|$)")
+
+
 def select_pid_set(text: str) -> tuple[tuple[int, ...], bool]:
     """Return (pid list, all-mode). LIVE3 must be tested before LIVE2 and LIVE."""
+    if SMART_MARKER.search(text):
+        return tuple(dict.fromkeys(pid for frame in SMART_MAP for pid in frame)), True
+    if DASH_MARKER.search(text):
+        return tuple(dict.fromkeys(pid for frame in DASH_MAP for pid in frame)), True
     if re.search(r"(?:variant=|live_pid_map set=)ALL(?:\s|$)", text):
         return tuple(dict.fromkeys(pid for frame in ALL_LIVE_MAP for pid in frame)), True
     if re.search(r"(?:variant=|live_pid_map set=)LIVE3(?:\s|$)", text):
@@ -142,6 +154,7 @@ def frames_from(rx: list[tuple[int, int]]) -> list[Frame]:
         nxt = words[i + 1]
         # ID word low byte is the RPM/status byte (non-zero when running).
         if ([b for _, b in w] == [0, 0] and len(nxt) == 2
+                and (not frames or w[0][0] - frames[-1].t >= 4000)
                 and parity_ok(nxt[0][1], nxt[1][1])):
             frames.append(Frame(w[0][0], nxt[1][1] & 15, {}))
         elif frames and len(w) == 2:
@@ -169,13 +182,19 @@ def decode(path: Path, csv_path: Path | None) -> int:
         return 2
     frames = frames_from(rx)
     pid_set, all_mode = select_pid_set(text)
+    multi_map = SMART_MAP if SMART_MARKER.search(text) else DASH_MAP if DASH_MARKER.search(text) else ALL_LIVE_MAP
     rows: list[tuple[float, str, int, float]] = []
     bad = 0
     mode = None
     map_load_seen = False
     t0 = frames[0].t if frames else 0
     for fr in frames:
-        if fr.fid == 4 and 2 in fr.slots:
+        if fr.fid == 4:
+            if 2 not in fr.slots or not parity_ok(*fr.slots[2]):
+                bad += int(2 in fr.slots)
+                mode = None
+                map_load_seen = False
+                continue
             mode = fr.slots[2][0]
             if mode == 0x41:
                 map_load_seen = True
@@ -183,7 +202,7 @@ def decode(path: Path, csv_path: Path | None) -> int:
             continue
         if all_mode and not map_load_seen:
             continue
-        assigned = ALL_LIVE_MAP[fr.fid] if all_mode else (pid_set[fr.fid],)
+        assigned = multi_map[fr.fid] if all_mode else (pid_set[fr.fid],)
         for column, pid in enumerate(assigned):
             word = fr.slots.get(3 + column)
             if not pid or word is None:

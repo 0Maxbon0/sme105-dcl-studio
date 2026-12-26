@@ -227,10 +227,10 @@ and raw values are observed.
 | `26` | MAF | Air Flow Meter | Same general signal; label differs |
 | `27` | LOAD | LOAD | Agreement |
 | `28` | KAMRF1 | KAMRF1 | Agreement |
-| `29` | Unknown/unused in local decoder | Unspecified value range 13–16 | Unresolved |
+| `29` | Unknown/unused in local decoder | Unspecified value range 13–16 | Constant `16` (`0x10`) in KOEO + 6 running scans (`2026-11-26`) |
 | `2A` | DSDRPM | Desired RPM | Likely related; exact scaling/meaning needs proof |
 | `2B` | RATCH | Lowest filtered throttle position | Name agrees; description differs |
-| `2C` | Unknown/unused in local decoder | Unspecified; note says 2048 off and a falling/rising pattern | Unresolved |
+| `2C` | Unknown/unused in local decoder | Unspecified; note says 2048 off and a falling/rising pattern | Verified dynamic on SME-105 (`2048` KOEO; `1984/2000/2016/2032` running) |
 | `2D` | ATMR1 | Time since startup in seconds | Meaning/scaling conflict |
 | `2E` | IOCC | OCC | Meaning/name conflict |
 | `2F` | INDS | Neutral/Drive input | Meaning/scaling conflict |

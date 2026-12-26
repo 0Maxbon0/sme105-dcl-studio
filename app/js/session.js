@@ -120,7 +120,7 @@ export function sessionVerdict(session, flags = {}) {
   const mode = {
     "0E": "260E", A4: "26A4", KOEO: "253E", KOER: "253E", CLR: "0291",
     MEM: "42F3", MEM_OFF0: "42F3", MEM_SINGLE: "42F3", MEM_PARITY: "42F3",
-    OFF: "80CE", LIVE: "4196", LIVE2: "4196", LIVE3: "4196", ALL: "4196",
+    OFF: "80CE", LIVE: "4196", LIVE2: "4196", LIVE3: "4196", ALL: "4196", DASH: "4196", SMART: "4196",
     PID_SCAN_1: "4196", PID_SCAN_2: "4196", PID_SCAN_3: "4196", PID_SCAN_4: "4196", PID_SCAN_5: "4196",
     PID_SCAN_NEW: "4196",
     ECU_STATUS: "0381", PIDMAP: "005E", PIDMAP_ALT: "004E", PIDMAP_23: "235E",

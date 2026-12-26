@@ -200,7 +200,7 @@ export async function createRecording(variant, onError = () => {}, unitSystem = 
   if (writerContext?.takeover) {
     metadata = writerContext.metadata;
   } else {
-    const isContinuous = ["LIVE", "LIVE2", "LIVE3", "ALL"].includes(variant);
+    const isContinuous = ["LIVE", "LIVE2", "LIVE3", "ALL", "DASH", "SMART"].includes(variant);
     const requiredSpace = isContinuous ? 1024 ** 3 : 20 * 1024 ** 2;
     let estimate = null;
     try { estimate = await storageManager()?.estimate?.(); } catch { estimate = null; }
@@ -244,7 +244,11 @@ export async function createRecording(variant, onError = () => {}, unitSystem = 
   };
   function enqueue() {
     if (!raw.length && !csv.length) return;
-    const chunk = { id, seq: seq++, raw: new Blob(raw), csv: new Blob(csv), bytes: pendingBytes };
+    // Keep the high-rate capture callback free of CSV formatting. Materialize
+    // one immutable chunk on flush, including explicit stop and page hide.
+    const csvParts = ["DASH","SMART"].includes(variant) && csv.length
+      ? [rowsToCsv(csv, { unitSystem }).slice(HEADER.length)] : csv;
+    const chunk = { id, seq: seq++, raw: new Blob(raw), csv: new Blob(csvParts), bytes: pendingBytes };
     raw = []; csv = []; pendingBytes = 0;
     queue.push(chunk);
   }
@@ -324,11 +328,14 @@ export async function createRecording(variant, onError = () => {}, unitSystem = 
     pendingBytes += bytes;
     if (pendingBytes + queue.reduce((sum, chunk) => sum + chunk.bytes, 0) > 4 * 1024 ** 2)
       fail(new Error("Recording storage is too slow; capture stopped to preserve queued data"));
+    // Hidden WebViews can throttle timers while native notifications still arrive.
+    if (pendingBytes >= 32 * 1024 && !failure) void flush();
   }
   const timer = setInterval(flush, 1000);
   const heartbeatTimer = setInterval(heartbeat, WRITER_HEARTBEAT_MS);
   const recording = {
     ...metadata,
+    flush,
     get error() { return failure?.message || ""; },
     line(line) {
       if (closed || fenced) return;
@@ -338,6 +345,11 @@ export async function createRecording(variant, onError = () => {}, unitSystem = 
     sample(sample) {
       if (closed || fenced) return;
       sampleCount++; duration = Math.max(duration, sample.t || 0);
+      if (["DASH","SMART"].includes(variant)) {
+        csv.push({t:sample.t, name:sample.name, value:sample.value, raw:sample.raw});
+        checkBacklog(128); // conservative bound for a six-channel numeric row
+        return;
+      }
       const line = rowsToCsv([sample], { unitSystem }).slice(HEADER.length);
       csv.push(line); checkBacklog(line.length);
     },

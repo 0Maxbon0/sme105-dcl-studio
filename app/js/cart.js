@@ -1,6 +1,6 @@
 /** Incremental CART word / frame / block decoder. */
 
-import { PIDS, pyRoundDiv, scaleWord } from "./pids.js";
+import { SMART_MAP, DASH_MAP, PIDS, pyRoundDiv, scaleWord } from "./pids.js";
 
 export const SLOT_US = 2500;
 export const WORD_GAP_US = 1300;
@@ -18,6 +18,7 @@ export function formatCode(data) {
 }
 
 export function createCartDecoder(pidSet = null, { onSample = null, onBlock = null, historyLimit = Infinity } = {}) {
+  const immediate = pidSet === DASH_MAP || pidSet === SMART_MAP;
   let lastWireTime = null, unwrappedTime = 0;
   const dec = {
     pending: [],
@@ -129,10 +130,18 @@ export function createCartDecoder(pidSet = null, { onSample = null, onBlock = nu
     }
   }
 
-  function emitPid(fr) {
+  function emitPid(fr, onlyColumn = null) {
     if (dec.t0 === null) dec.t0 = fr.t;
-    if (fr.fid === 4 && fr.slots[2]) {
-      dec.mode = fr.slots[2][0];
+    if (fr.fid === 4 && !fr.modeChecked) {
+      fr.modeChecked = true;
+      const status = fr.slots[2];
+      if (!status || !parityOk(...status)) {
+        if (status) dec.parityRejects++;
+        dec.mode = null;
+        dec.mapLoadSeen = false;
+        return;
+      }
+      dec.mode = status[0];
       if (dec.mode === 0x41) dec.mapLoadSeen = true;
     }
     if (dec.mode !== 0x21 || fr.fid === 0 || !dec.pidSet) return;
@@ -143,7 +152,10 @@ export function createCartDecoder(pidSet = null, { onSample = null, onBlock = nu
     const pids = Array.isArray(assigned) ? assigned : [assigned];
     for (const [column, pid] of pids.entries()) {
       const word = fr.slots[3 + column];
+      if (onlyColumn !== null && column !== onlyColumn) continue;
+      if (immediate && (fr.emitted & (1 << column))) continue;
       if (!pid || !word || !PIDS[pid]) continue;
+      if (immediate) fr.emitted = (fr.emitted || 0) | (1 << column);
       if (!parityOk(word[0], word[1])) {
         dec.parityRejects += 1;
         continue;
@@ -154,6 +166,10 @@ export function createCartDecoder(pidSet = null, { onSample = null, onBlock = nu
         t: (fr.t - dec.t0 + column * SLOT_US) / 1e6,
         name: scaled.name, unit: scaled.unit, raw, value: scaled.value,
       };
+      // Preserve arrival of the actual PID word, not the later frame
+      // that caused the decoder to emit it. This also exposes WebView lag.
+      if (Number.isFinite(fr.slotUtc[3 + column])) sample.receivedAt = fr.slotUtc[3 + column];
+      if (fr.recovered) sample.recovered = true;
       dec.rows.push(sample);
       dec.totalRows += 1;
       let series = dec.pids[scaled.name];
@@ -175,12 +191,14 @@ export function createCartDecoder(pidSet = null, { onSample = null, onBlock = nu
 
   function processPair(w, nxt) {
     const sync = w.length === 2 && w[0].b === 0 && w[1].b === 0
+      && (!dec.frame || w[0].t - dec.frame.t >= 4000)
       && nxt.length === 2 && parityOk(nxt[0].b, nxt[1].b);
     if (sync) {
       if (dec.frame) closeFrame(dec.frame);
       dec.frame = {
         t: w[0].t,
         receivedAt: w[0].receivedAt,
+        recovered: w.some(byte => byte.recovered) || nxt.some(byte => byte.recovered),
         fid: nxt[1].b & 15,
         idb0: nxt[0].b,
         slots: {},
@@ -193,19 +211,34 @@ export function createCartDecoder(pidSet = null, { onSample = null, onBlock = nu
       const slot = pyRoundDiv(w[0].t - dec.frame.t, SLOT_US);
       if (dec.frame.slots[slot] === undefined) {
         dec.frame.slots[slot] = [w[0].b, w[1].b];
+        if (w.some(byte => byte.recovered)) dec.frame.recovered = true;
         dec.frame.slotTimes[slot] = w[0].t;
         dec.frame.slotUtc[slot] = w[0].receivedAt;
+        if (immediate && slot >= 3 && slot <= 5) emitPid(dec.frame, slot - 3);
       }
     }
   }
 
   function onWord(word) {
     if (dec.prev) processPair(dec.prev, word);
-    dec.prev = word;
+    // Only the 00 00 sync candidate needs the next word for validation.
+    // On DASH publish a complete, parity-checked word immediately; every
+    // other profile keeps its original lookahead / closeFrame behavior.
+    if (immediate && !(word.length === 2 && word[0].b === 0 && word[1].b === 0)) {
+      dec.prev = null;
+      processPair(word, []);
+    } else dec.prev = word;
   }
 
   return {
-    pushRx(t, b, receivedAt = null) {
+    // After a byte gap, wait for a fresh frame and mode status. No byte
+    // from before the gap may supply half a word to the next frame.
+    discontinuity() {
+      dec.pending = [];
+      dec.prev = dec.frame = dec.mode = null;
+      dec.block = [];
+    },
+    pushRx(t, b, receivedAt = null, recovered = false) {
       if (dec.closed) return;
       // The wire clock is uint32 microseconds (~71.6 minutes per wrap).
       // Preserve monotonic sample times across multiple wraps during a trip.
@@ -219,11 +252,12 @@ export function createCartDecoder(pidSet = null, { onSample = null, onBlock = nu
       t = unwrappedTime;
       const pending = dec.pending;
       if (pending.length && t - pending[pending.length - 1].t <= WORD_GAP_US && pending.length < 2) {
-        pending.push({ t, b, receivedAt });
+        pending.push({ t, b, receivedAt, recovered });
+        if (immediate) { dec.pending = []; onWord(pending); }
         return;
       }
       if (pending.length) onWord(pending);
-      dec.pending = [{ t, b, receivedAt }];
+      dec.pending = [{ t, b, receivedAt, recovered }];
     },
     finish() {
       if (dec.closed) return dec;

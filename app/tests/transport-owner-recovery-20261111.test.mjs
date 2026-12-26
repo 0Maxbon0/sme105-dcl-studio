@@ -92,3 +92,16 @@ test('app wires transport ownership, a single Connect flight, recovery and expli
   assert.match(js, /if \(connectWork \|\| transportSwitchWork \|\| wifiProfileRejectionWork \|\| transport !== active\) return;/,
     'a stale foreground result must not take over a different transport');
 });
+
+test('Connect during a retained BLE capture gives the existing session a recovery attempt', async () => {
+  const source = await readFile(new URL('../js/app.js', import.meta.url), 'utf8');
+  const production = source.match(/function connect\(\) \{[\s\S]*?\n\}/)[0];
+  const archive = { id: 'active-drive' };
+  const controller = { state: { op: { archive }, link: 'reconnecting', transport: 'ble' } };
+  let attempts = 0;
+  const connect = new Function('controller', 'reconcileBridgeConnection', 'recordDiagnosticEvent',
+    'let connectWork = null; ' + production + '; return connect;')(controller, async () => { attempts++; }, () => {});
+  await connect();
+  assert.equal(attempts, 1);
+  assert.equal(controller.state.op.archive, archive);
+});

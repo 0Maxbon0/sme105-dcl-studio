@@ -42,9 +42,11 @@
 #include <cstring>
 #include <algorithm>
 #include "live_all_map.h"
+#include "dash_map.h"
 #include "dmr_map.h"
 #include "pid_scan_map.h"
 #include "telemetry_ring.h"
+#include "replay_batch.h"
 
 // Arduino ESP32 normally marks a freshly OTA-booted image VALID inside
 // initArduino(), BEFORE setup() can check our pins or Wi-Fi state. Deferring
@@ -125,7 +127,7 @@ constexpr uint32_t kOtaCurrentVersion = 1;
 // still be able to boot PENDING_VERIFY from an older accepted version and
 // prove their manifest before promoting ota_ver. On a VALID app with NO pending
 // ledger, a supervised physical USB flash may adopt this build baseline.
-constexpr uint32_t kUsbInstalledBuildVersion = 34;
+constexpr uint32_t kUsbInstalledBuildVersion = 40;
 // This field build permits active-master commands only after the required
 // per-boot TX2_BENCH passes and each fixed profile is explicitly armed.
 constexpr bool kActiveMasterQualified = true;
@@ -177,6 +179,8 @@ constexpr uint8_t kVariantPidScan3 = 37, kVariantPidScan4 = 38;
 constexpr uint8_t kVariantPidScan5 = 39;
 constexpr uint8_t kVariantDmrRam2 = 40, kVariantDmrRam3 = 41;
 constexpr uint8_t kVariantPidScanNew = 42;
+constexpr uint8_t kVariantDash = 43;
+constexpr uint8_t kVariantSmart = 44;
 constexpr bool isDmrWindowVariant(uint8_t v) {
   return v == kVariantDmrReg || v == kVariantDmrRam0 || v == kVariantDmrRam1 ||
          v == kVariantDmrRam2 || v == kVariantDmrRam3;
@@ -207,7 +211,7 @@ constexpr bool isDiscoveryReadVariant(uint8_t v) {
          isDmrWindowVariant(v) || isPidScanVariant(v);
 }
 constexpr bool isLiveVariant(uint8_t v) {
-  return v == kVariantLive || v == kVariantLive2 || v == kVariantLive3 || v == kVariantAllLive;
+  return v == kVariantLive || v == kVariantLive2 || v == kVariantLive3 || v == kVariantAllLive || v == kVariantDash || v == kVariantSmart;
 }
 constexpr bool isSelfTest(uint8_t v) {
   return v == kVariantKoeo || v == kVariantKoer || v == kVariantKoeoAlt;
@@ -241,7 +245,7 @@ constexpr bool joinsRunningCart(uint8_t v) {
 constexpr bool faultAllowsRearm(Fault reason) {
   return reason == NO_FAULT || reason == CAPTURE_TIMEOUT || reason == HOST_STOP || reason == BAD_IDLE ||
          reason == HSK_TIMEOUT || reason == HSK_ACK || reason == HSK_TX ||
-         reason == CART_INIT;
+         reason == CART_INIT || reason == RX_SILENCE;
 }
 constexpr CmdWord IRAM_ATTR word(uint8_t variant, uint8_t slot) {
   return slot == 0 ? CmdWord{0x01,0xB0} :
@@ -333,6 +337,8 @@ static_assert(hasEnvelope(kVariantPidMapAlt, 0x00, 0x4E) &&
               hasEnvelope(kVariantLive2, 0x21, 0xF6) &&
               hasEnvelope(kVariantLive3, 0x21, 0xF6) &&
               hasEnvelope(kVariantAllLive, 0x21, 0xF6) &&
+              hasEnvelope(kVariantDash, 0x21, 0xF6) &&
+              hasEnvelope(kVariantSmart, 0x21, 0xF6) &&
               hasEnvelope(kVariantKoeo, 0x25, 0x3E) &&
               hasEnvelope(kVariantKoer, 0x25, 0x3E) &&
               hasEnvelope(kVariantClear, 0x02, 0x91) &&
@@ -430,6 +436,8 @@ static_assert(kVariantPidMap23 == 31 && kVariantDmrReg == 32 &&
               kVariantPidScan3 == 37 && kVariantPidScan4 == 38 &&
               kVariantPidScan5 == 39 && kVariantDmrRam2 == 40 &&
               kVariantDmrRam3 == 41 && kVariantPidScanNew == 42, "new profile IDs");
+static_assert(kVariantDash == 43 && isRepeating(kVariantDash) && joinsRunningCart(kVariantDash) &&
+              kAllLiveColumns == 3 && kAllLiveMapWords == 45, "DASH map contract");
 static_assert(kVariantA4 == 0 && kVariant0E == 1 && kVariantLive == 2 &&
               kVariantOffline == 5 && kVariantLive2 == 6 && kVariantKoeo == 7 &&
               kVariantKoer == 8 && kVariantClear == 9 && kVariantMem == 10 &&
@@ -492,6 +500,8 @@ const __FlashStringHelper* variantName(uint8_t v) {
          v == kVariantLive ? F("LIVE") : v == kVariantLive2 ? F("LIVE2") :
          v == kVariantLive3 ? F("LIVE3") : v == kVariantClear ? F("CLR") :
          v == kVariantAllLive ? F("ALL") :
+         v == kVariantDash ? F("DASH") :
+         v == kVariantSmart ? F("SMART") :
          v == kVariantMem ? F("MEM") : v == kVariantEcuStatus ? F("ECU_STATUS") :
          v == kVariantPidMap ? F("PIDMAP") : v == kVariantDmrMap ? F("DMRMAP") :
          v == kVariantDmrValues ? F("DMR") : v == kVariantBothValues ? F("BOTH") :
@@ -576,6 +586,9 @@ uint32_t stageStartedMs = 0, captureStartedMs = 0, armExpiresMs = 0;
 uint32_t refTxStartedUs = 0, ackLastMs = 0;
 uint8_t ack[16] = {}, ackCount = 0;
 volatile uint32_t handshakeErrors = 0;
+const char* ackFailureDetail = nullptr;
+uint32_t ackFailureElapsedMs = 0;
+uint32_t ackFailureErrors = 0;
 volatile bool transmitConsumed = false;
 volatile bool offlineConsumed = false; // OFF remains consumed until this ESP32 reboots
 volatile bool observeConsumed = false; // active Echo-ID/Go-CART, not passive sniff
@@ -1477,8 +1490,9 @@ void dropTcpClient(bool transportLost) {
     otaPendingNetworkConfirmed = false; // reconnect must confirm again
   if (isRequestVariant(armedVariant) && !armedFromUSB) armedVariant = 255;
   if (transportLost && tcpAuthenticated) {
-    ++transportFaults;
-    const bool allMapSafe = (variant != kVariantAllLive) ||
+    const bool sessionActive = busSessionActive();
+    if (sessionActive) ++transportFaults;
+    const bool allMapSafe = (variant != kVariantAllLive && variant != kVariantDash && variant != kVariantSmart) ||
                             (dpsBlocks >= 2 && pidWordsVerified >= kAllLiveMapWords &&
                              !extraArmed && !extraInFlight);
     if (isLiveVariant(variant) && stage == CART_READ && dpsBlocks >= 1 && allMapSafe) {
@@ -2281,6 +2295,8 @@ CmdWord IRAM_ATTR dpsWord(uint8_t index) {
 }
 uint8_t IRAM_ATTR livePid(uint8_t frame, uint8_t column = 0) {
   if (variant == kVariantAllLive) return allLivePid(frame, column);
+  if (variant == kVariantSmart) return smartPid(frame, column);
+  if (variant == kVariantDash) return dashPid(frame, column);
   const uint8_t set = variant == kVariantLive2 ? 1 : variant == kVariantLive3 ? 2 : 0;
   return kLivePids[set][frame & 15];
 }
@@ -2458,7 +2474,7 @@ void IRAM_ATTR uart2ISR(void*) {
         ++pidWordsVerified;
         // Schedule each following map word only after this word's physical
         // pad and DE checks pass. Keep independent watchdogs/gates per word.
-        if ((variant == kVariantAllLive && extraColumn + 1 < kAllLiveColumns) ||
+        if (((variant == kVariantAllLive || variant == kVariantDash || variant == kVariantSmart) && extraColumn + 1 < kAllLiveColumns) ||
             (isDmrWindowVariant(variant) && extraColumn + 1 < kDmrMapColumns) ||
             (isPidScanVariant(variant) && extraColumn + 1 < kPidScanColumns &&
              pidScanPid(pidScanProfile(variant), extraFrame, extraColumn + 1) != 0))
@@ -2521,7 +2537,7 @@ void IRAM_ATTR onFrameHeader(uint8_t id) {
     // LHBH1: idle DPS means normal mode, so the request is repeated in
     // frames 0..3 of every block. Only a fully verified block may roll over.
     if (wordsStarted != 0 && wordsVerified != 4) { faultISR(CART_PHASE); return; }
-    if (variant == kVariantAllLive && dpsBlocks == 1 &&
+    if ((variant == kVariantAllLive || variant == kVariantDash || variant == kVariantSmart) && dpsBlocks == 1 &&
         (pidWordsStarted != kAllLiveMapWords || pidWordsVerified != kAllLiveMapWords)) {
       faultISR(CART_PHASE); return;
     }
@@ -3332,6 +3348,13 @@ bool sendReference(const uint8_t (&bytes)[11]) {
   const size_t sent = referenceBus.write(bytes, 11); // <= FIFO capacity, no flush
   return sent == 11;
 }
+void failAck(const char* detail, uint32_t now) {
+  ackFailureDetail = detail;
+  ackFailureElapsedMs = now - stageStartedMs;
+  ackFailureErrors = handshakeErrors;
+  stopEverything(HSK_ACK);
+}
+
 void pollHandshake() {
   const uint32_t now = millis();
   if (stage == QUIET) {
@@ -3383,7 +3406,8 @@ void pollHandshake() {
   } else if (stage == ACK_WAIT) {
     while (referenceBus.available()) {
       const int c = referenceBus.read();
-      if (c < 0 || ackCount >= sizeof(ack)) { stopEverything(HSK_ACK); return; }
+      if (c < 0) { failAck("read_error", now); return; }
+      if (ackCount >= sizeof(ack)) { failAck("buffer_full", now); return; }
       ack[ackCount++] = static_cast<uint8_t>(c);
       ackLastMs = now;
       // H2400 logs preserve candidate bytes; host must not infer ECU ownership.
@@ -3391,11 +3415,13 @@ void pollHandshake() {
       out.print(F(" byte=")); outputHex(static_cast<uint8_t>(c)); out.println();
     }
     if (handshakeErrors || ackCount > 12 || now - stageStartedMs >= kAckMs) {
-      stopEverything(HSK_ACK); return;
+      failAck(handshakeErrors ? "uart_error" : ackCount > 12 ? "extra_bytes" : "deadline", now);
+      return;
     }
     if (ackCount == 12 && now - ackLastMs >= 20) {
       if (memcmp(ack, kEchoId, 11) || ack[11] != 0x01) {
-        stopEverything(HSK_ACK); return;
+        failAck(memcmp(ack, kEchoId, 11) ? "echo_mismatch" : "ack_mismatch", now);
+        return;
       }
       out.println(F("EVENT ack=candidate_11_echo_plus_01 source=UNVERIFIED"));
       if (!sendReference(kGoCart)) { stopEverything(HSK_TX); return; }
@@ -3448,13 +3474,16 @@ void flushRaw(bool allowDrop = false) {
   const bool bufferOnly = recoveryState == RECOVERY_DETACHED ||
       recoveryState == RECOVERY_PENDING_RESUME ||
       recoveryState == RECOVERY_REPLAYING;
-  if (variant == kVariantAllLive || isDmrWindowVariant(variant) || isPidScanVariant(variant)) {
+  if (variant == kVariantAllLive || isDmrWindowVariant(variant) || isPidScanVariant(variant) || variant == kVariantDash || variant == kVariantSmart) {
     // Compact batches keep the 39-channel stream below the USB 115200-baud
     // budget. The retention ring separately keeps sequenced raw byte records.
-    // Flush within 2 ms of the last byte or at 16 events, including at END.
+    // DASH coalesces one frame. Other profiles retain the existing idle timer.
     const uint16_t available = (rxWrite - rxRead) & (kRxRingSize - 1);
     if (!available) return;
-    if (available < 16 && (stage == CART_READ || stage == CART_PASSIVE) &&
+    if ((variant == kVariantDash || variant == kVariantSmart) && stage == CART_READ) {
+      const uint32_t last = lastRxAtUs;
+      if (!dashBatchReady(available, static_cast<uint32_t>(esp_timer_get_time()), rxRing[rxRead].at, last)) return;
+    } else if (available < 16 && (stage == CART_READ || stage == CART_PASSIVE) &&
         static_cast<uint32_t>(esp_timer_get_time()) - lastRxAtUs < 2000) return;
     const uint16_t count = std::min(available, static_cast<uint16_t>(16));
     uint32_t seqStart = 0;
@@ -3588,12 +3617,20 @@ void reportEnd() {
   flushRaw(true);
   if (rxRead != rxWrite) return;
 
-  char terminalBuf[512];
+  char terminalBuf[640];
   char* p = terminalBuf;
   size_t rem = sizeof(terminalBuf);
   int n;
+  if (failure == HSK_ACK && ackFailureDetail) {
+    n = snprintf(p, rem, "EVENT handshake_failure branch=%s ack_bytes=%u elapsed_ms=%lu handshake_errors=%lu\n",
+        ackFailureDetail, static_cast<unsigned>(ackCount), static_cast<unsigned long>(ackFailureElapsedMs),
+        static_cast<unsigned long>(ackFailureErrors));
+    if (n > 0 && static_cast<size_t>(n) < rem) { p += n; rem -= n; }
+  }
   if (isLiveVariant(variant)) {
     const char* setStr = (variant == kVariantAllLive) ? "ALL" :
+                         (variant == kVariantSmart) ? "SMART" :
+                         (variant == kVariantDash) ? "DASH" :
                          (variant == kVariantLive2) ? "2" :
                          (variant == kVariantLive3) ? "3" : "1";
     n = snprintf(p, rem, "EVENT live_pid_map set=%s sent=%u verified=%u\n",
@@ -3714,6 +3751,7 @@ void printStatus() {
   else out.print(F("NONE"));
   out.print(F(" fault=")); out.print(static_cast<unsigned>(failure));
   out.print(F(" live_all=1 rx_batch=1 pad_evidence=2 mem_off0=1 kline_hw=0 kline_tx=0 kline_rx_backend=NONE"));
+  out.print(F(" dash=1 smart=1"));
   if (lastTerminalOutcome.valid) {
     out.print(F(" last_session=")); printHex32(out, lastTerminalOutcome.sessionId);
     out.print(F(" last_end=")); out.print(static_cast<unsigned>(lastTerminalOutcome.failure));
@@ -3931,7 +3969,7 @@ void processRecoveryLine(char* line) {
     char* p = resumeBuf;
     size_t rem = sizeof(resumeBuf);
     int n = snprintf(p, rem,
-        "RESUME OK boot=%08lX boot_id=%08lX session=%08lX session_id=%08lX first_seq=%lu latest_seq=%lu gap=%lu from=%lu to=%lu variant=%s stage=%u\n",
+        "RESUME OK boot=%08lX boot_id=%08lX session=%08lX session_id=%08lX first_seq=%lu latest_seq=%lu gap=%lu from=%lu to=%lu variant=%s stage=%u replay_v=1\n",
         static_cast<unsigned long>(bootId),
         static_cast<unsigned long>(bootId),
         static_cast<unsigned long>(sessionId),
@@ -3983,14 +4021,15 @@ void processRecoveryLine(char* line) {
 
 void serviceTelemetryReplay() {
   if (recoveryState != RECOVERY_REPLAYING || !sessionId) return;
-  if (!telemetryReplayActive) {
-    recoveryState = RECOVERY_LIVE;
-    return;
-  }
-  for (uint8_t budget = 0; budget < 24; ++budget) {
+  // The terminator is ordered behind every recovered byte, including data
+  // arriving during catch-up. Backpressure leaves the cursor untouched.
+  for (unsigned budget = 24; budget;) {
     const uint32_t latest = telemetryRing.latestSeq();
-    if (!telemetryReplaySeq || !latest ||
+    if (!telemetryReplayActive || !telemetryReplaySeq || !latest ||
         TelemetryRing::sequenceAfter(telemetryReplaySeq, latest)) {
+      static const char done[] = "EVENT replay_done complete=1\n";
+      if (out.freeBytes() < sizeof(done) - 1) return;
+      out.write(reinterpret_cast<const uint8_t*>(done), sizeof(done) - 1);
       telemetryReplayActive = false;
       recoveryState = RECOVERY_LIVE;
       return;
@@ -4020,16 +4059,11 @@ void serviceTelemetryReplay() {
       telemetryReplaySeq = first;
     }
 
-    TelemetryRing::Record record;
-    if (!telemetryRing.get(telemetryReplaySeq, record)) return;
-    char line[64];
-    const int count = snprintf(line, sizeof(line), "RX t_us=%lu byte=%02X seq=%lu\n",
-        static_cast<unsigned long>(record.at), record.value,
-        static_cast<unsigned long>(record.seq));
-    if (count <= 0 || count >= static_cast<int>(sizeof(line))) {
-      telemetryReplaySeq = TelemetryRing::nextSequence(telemetryReplaySeq);
-      continue;
-    }
+    char line[288];
+    unsigned used = 0;
+    const size_t count = formatReplayBatch(telemetryRing, telemetryReplaySeq,
+                                           budget, line, sizeof(line), used);
+    if (!count || !used) return;
     if (out.freeBytes() < static_cast<size_t>(count)) {
       if (tcpAuthenticated && !remoteIsBle) out.drainTCP(wifiClient);
 #ifdef SME105_BLE
@@ -4038,7 +4072,9 @@ void serviceTelemetryReplay() {
       if (out.tcpSendFailed() || out.freeBytes() < static_cast<size_t>(count)) return;
     }
     out.write(reinterpret_cast<const uint8_t*>(line), static_cast<size_t>(count));
-    telemetryReplaySeq = TelemetryRing::nextSequence(telemetryReplaySeq);
+    budget -= used;
+    for (unsigned i = 0; i < used; ++i)
+      telemetryReplaySeq = TelemetryRing::nextSequence(telemetryReplaySeq);
   }
 }
 
@@ -4480,7 +4516,7 @@ void runCommand(const char* cmd) {
   if (!strcmp(cmd, "HELLO")) { out.println(F("HELLO SME105_USB_BRIDGE_V1 protocol=1 usb_baud=115200 no_auto_tx=1")); return; }
   if (!strcmp(cmd, "HELP")) {
 #ifdef SME105_BLE
-    out.println(F("COMMANDS HELLO HELP STATUS PINS BLE_STATUS TX2_BENCH LISTEN_9600 OBSERVE ARM_A4 READ_A4 ARM_0E READ_0E ARM_KOEO READ_KOEO ARM_KOEO_ALT READ_KOEO_ALT ARM_KOER READ_KOER ARM_LIVE READ_LIVE ARM_LIVE2 READ_LIVE2 ARM_LIVE3 READ_LIVE3 ARM_ALL READ_ALL ARM_CLR READ_CLR ARM_CLEAR_A1 READ_CLEAR_A1 ARM_CLEAR_F4 READ_CLEAR_F4 ARM_OFF READ_OFF ARM_ECU_STATUS READ_ECU_STATUS ARM_PIDMAP READ_PIDMAP ARM_PIDMAP_ALT READ_PIDMAP_ALT ARM_DMRMAP READ_DMRMAP ARM_DMR READ_DMR ARM_BOTH READ_BOTH ARM_CHANGE_BAUD READ_CHANGE_BAUD ARM_DMRMAP_TX READ_DMRMAP_TX ARM_STOP_PID_FLOW READ_STOP_PID_FLOW ARM_PIDMAP_TX READ_PIDMAP_TX ARM_PID_VALUES READ_PID_VALUES ARM_MEM READ_MEM ARM_MEM_OFF0 READ_MEM_OFF0 ARM_MEM_SINGLE READ_MEM_SINGLE ARM_MEM_PARITY READ_MEM_PARITY ARM_PIDMAP_23 READ_PIDMAP_23 ARM_DMR_REG READ_DMR_REG ARM_DMR_RAM0 READ_DMR_RAM0 ARM_DMR_RAM1 READ_DMR_RAM1 ARM_DMR_RAM2 READ_DMR_RAM2 ARM_DMR_RAM3 READ_DMR_RAM3 ARM_PID_SCAN_1 READ_PID_SCAN_1 ARM_PID_SCAN_2 READ_PID_SCAN_2 ARM_PID_SCAN_3 READ_PID_SCAN_3 ARM_PID_SCAN_4 READ_PID_SCAN_4 ARM_PID_SCAN_5 READ_PID_SCAN_5 ARM_PID_SCAN_NEW READ_PID_SCAN_NEW DE_BENCH RMT_DUMP STOP RESET_IDLE REBOOT"));
+    out.println(F("COMMANDS HELLO HELP STATUS PINS BLE_STATUS TX2_BENCH LISTEN_9600 OBSERVE ARM_A4 READ_A4 ARM_0E READ_0E ARM_KOEO READ_KOEO ARM_KOEO_ALT READ_KOEO_ALT ARM_KOER READ_KOER ARM_LIVE READ_LIVE ARM_LIVE2 READ_LIVE2 ARM_LIVE3 READ_LIVE3 ARM_ALL READ_ALL ARM_DASH READ_DASH ARM_SMART READ_SMART ARM_CLR READ_CLR ARM_CLEAR_A1 READ_CLEAR_A1 ARM_CLEAR_F4 READ_CLEAR_F4 ARM_OFF READ_OFF ARM_ECU_STATUS READ_ECU_STATUS ARM_PIDMAP READ_PIDMAP ARM_PIDMAP_ALT READ_PIDMAP_ALT ARM_DMRMAP READ_DMRMAP ARM_DMR READ_DMR ARM_BOTH READ_BOTH ARM_CHANGE_BAUD READ_CHANGE_BAUD ARM_DMRMAP_TX READ_DMRMAP_TX ARM_STOP_PID_FLOW READ_STOP_PID_FLOW ARM_PIDMAP_TX READ_PIDMAP_TX ARM_PID_VALUES READ_PID_VALUES ARM_MEM READ_MEM ARM_MEM_OFF0 READ_MEM_OFF0 ARM_MEM_SINGLE READ_MEM_SINGLE ARM_MEM_PARITY READ_MEM_PARITY ARM_PIDMAP_23 READ_PIDMAP_23 ARM_DMR_REG READ_DMR_REG ARM_DMR_RAM0 READ_DMR_RAM0 ARM_DMR_RAM1 READ_DMR_RAM1 ARM_DMR_RAM2 READ_DMR_RAM2 ARM_DMR_RAM3 READ_DMR_RAM3 ARM_PID_SCAN_1 READ_PID_SCAN_1 ARM_PID_SCAN_2 READ_PID_SCAN_2 ARM_PID_SCAN_3 READ_PID_SCAN_3 ARM_PID_SCAN_4 READ_PID_SCAN_4 ARM_PID_SCAN_5 READ_PID_SCAN_5 ARM_PID_SCAN_NEW READ_PID_SCAN_NEW DE_BENCH RMT_DUMP STOP RESET_IDLE REBOOT"));
     out.println(F("BLE build: Nordic UART transport active. Wi-Fi transport disabled."));
     out.println(F("DCL single-shot reads capture raw RO for 10s: ECU_STATUS=0381 PIDMAP=005E PIDMAP_ALT=004E PIDMAP_23=235E DMRMAP=242E DMR=22C6 BOTH=271E."));
     out.println(F("Fixed candidates: PIDMAP_TX=4196 5s raw; PID_VALUES=21F6 10s raw; PID_SCAN_1..5/PID_SCAN_NEW=4196->21F6 10s raw; KOEO_ALT=2594; CLEAR_A1=01A1 CLEAR_F4=01F4; CHANGE_BAUD=8174 DMRMAP_TX=42A6 DMR_REG=42A6 DMR_RAM0..3=42A6 STOP_PID_FLOW=411E."));
@@ -4489,7 +4525,7 @@ void runCommand(const char* cmd) {
     out.println(F("ACTIVE-MASTER: exact 4/4 local TX2_BENCH pass required per boot; READ_* additionally needs matching ARM_* within 15s."));
     out.println(F("No automatic TX; OBSERVE has a separate once-per-boot latch."));
 #else
-    out.println(F("COMMANDS HELLO HELP STATUS PINS TX2_BENCH LISTEN_9600 OBSERVE ARM_A4 READ_A4 ARM_0E READ_0E ARM_KOEO READ_KOEO ARM_KOEO_ALT READ_KOEO_ALT ARM_KOER READ_KOER ARM_LIVE READ_LIVE ARM_LIVE2 READ_LIVE2 ARM_LIVE3 READ_LIVE3 ARM_ALL READ_ALL ARM_CLR READ_CLR ARM_CLEAR_A1 READ_CLEAR_A1 ARM_CLEAR_F4 READ_CLEAR_F4 ARM_OFF READ_OFF ARM_ECU_STATUS READ_ECU_STATUS ARM_PIDMAP READ_PIDMAP ARM_PIDMAP_ALT READ_PIDMAP_ALT ARM_DMRMAP READ_DMRMAP ARM_DMR READ_DMR ARM_BOTH READ_BOTH ARM_CHANGE_BAUD READ_CHANGE_BAUD ARM_DMRMAP_TX READ_DMRMAP_TX ARM_STOP_PID_FLOW READ_STOP_PID_FLOW ARM_PIDMAP_TX READ_PIDMAP_TX ARM_PID_VALUES READ_PID_VALUES ARM_MEM READ_MEM ARM_MEM_OFF0 READ_MEM_OFF0 ARM_MEM_SINGLE READ_MEM_SINGLE ARM_MEM_PARITY READ_MEM_PARITY ARM_PIDMAP_23 READ_PIDMAP_23 ARM_DMR_REG READ_DMR_REG ARM_DMR_RAM0 READ_DMR_RAM0 ARM_DMR_RAM1 READ_DMR_RAM1 ARM_DMR_RAM2 READ_DMR_RAM2 ARM_DMR_RAM3 READ_DMR_RAM3 ARM_PID_SCAN_1 READ_PID_SCAN_1 ARM_PID_SCAN_2 READ_PID_SCAN_2 ARM_PID_SCAN_3 READ_PID_SCAN_3 ARM_PID_SCAN_4 READ_PID_SCAN_4 ARM_PID_SCAN_5 READ_PID_SCAN_5 ARM_PID_SCAN_NEW READ_PID_SCAN_NEW DE_BENCH RMT_DUMP STOP RESET_IDLE REBOOT"));
+    out.println(F("COMMANDS HELLO HELP STATUS PINS TX2_BENCH LISTEN_9600 OBSERVE ARM_A4 READ_A4 ARM_0E READ_0E ARM_KOEO READ_KOEO ARM_KOEO_ALT READ_KOEO_ALT ARM_KOER READ_KOER ARM_LIVE READ_LIVE ARM_LIVE2 READ_LIVE2 ARM_LIVE3 READ_LIVE3 ARM_ALL READ_ALL ARM_DASH READ_DASH ARM_SMART READ_SMART ARM_CLR READ_CLR ARM_CLEAR_A1 READ_CLEAR_A1 ARM_CLEAR_F4 READ_CLEAR_F4 ARM_OFF READ_OFF ARM_ECU_STATUS READ_ECU_STATUS ARM_PIDMAP READ_PIDMAP ARM_PIDMAP_ALT READ_PIDMAP_ALT ARM_DMRMAP READ_DMRMAP ARM_DMR READ_DMR ARM_BOTH READ_BOTH ARM_CHANGE_BAUD READ_CHANGE_BAUD ARM_DMRMAP_TX READ_DMRMAP_TX ARM_STOP_PID_FLOW READ_STOP_PID_FLOW ARM_PIDMAP_TX READ_PIDMAP_TX ARM_PID_VALUES READ_PID_VALUES ARM_MEM READ_MEM ARM_MEM_OFF0 READ_MEM_OFF0 ARM_MEM_SINGLE READ_MEM_SINGLE ARM_MEM_PARITY READ_MEM_PARITY ARM_PIDMAP_23 READ_PIDMAP_23 ARM_DMR_REG READ_DMR_REG ARM_DMR_RAM0 READ_DMR_RAM0 ARM_DMR_RAM1 READ_DMR_RAM1 ARM_DMR_RAM2 READ_DMR_RAM2 ARM_DMR_RAM3 READ_DMR_RAM3 ARM_PID_SCAN_1 READ_PID_SCAN_1 ARM_PID_SCAN_2 READ_PID_SCAN_2 ARM_PID_SCAN_3 READ_PID_SCAN_3 ARM_PID_SCAN_4 READ_PID_SCAN_4 ARM_PID_SCAN_5 READ_PID_SCAN_5 ARM_PID_SCAN_NEW READ_PID_SCAN_NEW DE_BENCH RMT_DUMP STOP RESET_IDLE REBOOT"));
     out.println(F("DCL single-shot reads capture raw RO for 10s: ECU_STATUS=0381 PIDMAP=005E PIDMAP_ALT=004E PIDMAP_23=235E DMRMAP=242E DMR=22C6 BOTH=271E."));
     out.println(F("Fixed candidates: PIDMAP_TX=4196 5s raw; PID_VALUES=21F6 10s raw; PID_SCAN_1..5/PID_SCAN_NEW=4196->21F6 10s raw; KOEO_ALT=2594; CLEAR_A1=01A1 CLEAR_F4=01F4; CHANGE_BAUD=8174 DMRMAP_TX=42A6 DMR_REG=42A6 DMR_RAM0..3=42A6 STOP_PID_FLOW=411E."));
     out.println(F("MEM profiles: 42F3 then 22D3 + offsets 1..15; MEM_OFF0 adds offset 0 (bench-tested only); MEM_SINGLE sends only 42F3; MEM_PARITY uses 2293. DMR windows load 42A6 and use fixed 60-offset maps with 22C6 qualifiers 00A0, 0820, 10B0, 14F0, 1830. PID_SCAN_1..5 scan PIDs 0x01..0xFF; PID_SCAN_NEW polls all 52 newly discovered non-zero PIDs. All repeating discovery reads have hard 10s limits."));
@@ -4548,6 +4584,8 @@ void runCommand(const char* cmd) {
                           !strcmp(cmd, "ARM_MEM_PARITY") ? kVariantMemGenericParity :
                           !strcmp(cmd, "ARM_LIVE3") ? kVariantLive3 :
                           !strcmp(cmd, "ARM_ALL") ? kVariantAllLive :
+                    !strcmp(cmd, "ARM_DASH") ? kVariantDash :
+                    !strcmp(cmd, "ARM_SMART") ? kVariantSmart :
                           !strcmp(cmd, "ARM_OFF") ? kVariantOffline :
                           !strcmp(cmd, "ARM_LIVE") ? kVariantLive :
                           !strcmp(cmd, "ARM_LIVE2") ? kVariantLive2 :
@@ -4606,6 +4644,8 @@ void runCommand(const char* cmd) {
   if (!strcmp(cmd, "READ_STOP_PID_FLOW")) { beginSession(CART_READ, kVariantStopPidFlow); return; }
   if (!strcmp(cmd, "READ_LIVE3")) { beginSession(CART_READ, kVariantLive3); return; }
   if (!strcmp(cmd, "READ_ALL")) { beginSession(CART_READ, kVariantAllLive); return; }
+  if (!strcmp(cmd, "READ_DASH")) { beginSession(CART_READ, kVariantDash); return; }
+  if (!strcmp(cmd, "READ_SMART")) { beginSession(CART_READ, kVariantSmart); return; }
   if (!strcmp(cmd, "READ_OFF")) { beginSession(CART_READ, kVariantOffline); return; }
   if (!strcmp(cmd, "READ_LIVE")) { beginSession(CART_READ, kVariantLive); return; }
   if (!strcmp(cmd, "READ_LIVE2")) { beginSession(CART_READ, kVariantLive2); return; }
@@ -4711,6 +4751,16 @@ void loop() {
   if (stage == QUIET || stage == ECHO_TX || stage == ACK_WAIT || stage == GO_TX) pollHandshake();
   pollActive();
   flushRaw();
+  // Drain newly acquired DASH data before USB mirroring or lower-priority
+  // reports. The existing FIFO and replay cursor still own packet order.
+  if ((variant == kVariantDash || variant == kVariantSmart) && stage == CART_READ && tcpAuthenticated &&
+      !telemetryReplayActive && !sessionRetained) {
+#ifdef SME105_BLE
+    if (remoteIsBle) { out.drainBLE(); ble_transport::poll(); }
+#else
+    if (!remoteIsBle) out.drainTCP(wifiClient);
+#endif
+  }
   serviceTelemetryReplay();
   // A slow subscriber is detached in a live session; the bounded telemetry
   // ring keeps the ECU polling path independent of socket and USB cursors.

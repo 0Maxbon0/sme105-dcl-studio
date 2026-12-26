@@ -7,9 +7,9 @@ export function createIgnitionReview({ controller, render, refreshWarnings, refr
   let saving = false;
   let refreshVersion = 0;
   const node = id => doc.getElementById(id);
-  async function refresh(show = false) {
+  async function refresh(show = false, existing) {
     const version = ++refreshVersion;
-    const recordings = await listRecordings();
+    const recordings = existing ?? await listRecordings();
     if (version !== refreshVersion) return;
     pending = recordings.find(item => item.outcome === "OPERATOR_CONFIRMATION_PENDING") || null;
     node("ignition-review").hidden = !pending;

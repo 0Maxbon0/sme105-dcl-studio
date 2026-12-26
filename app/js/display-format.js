@@ -1,8 +1,11 @@
 /** UI text only. Native values, chart points and exports retain their precision. */
 import { dashboardReading } from './throttle-display.js';
+import { confirmedBitCard, confirmedBitText } from './confirmed-bits.js';
 
 export function formatMeasurement(name, value, unit = '') {
   if (!Number.isFinite(value)) return '—';
+  const flag = confirmedBitCard(name);
+  if (flag) return confirmedBitText(flag, value);
   // Speed always shows tenths, including zero, in either supported unit system.
   if (name === 'VS' || name === 'VSBAR') return value.toFixed(1);
   const integer = name === 'THROTTLE_PERCENT' || ['A/D', 'counts', 'bits', 'byte', 'rpm', 'ticks'].includes(unit);
