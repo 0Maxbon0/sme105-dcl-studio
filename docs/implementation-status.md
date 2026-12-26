@@ -1,30 +1,27 @@
-# SME105 DCL Studio — current implementation status
+# EscortScope — Implementation Status
 
-**Current installed pair: 26 November 2026,** Android **v2.3.3 / build 36** and ESP32 firmware **v34** (`esp32dev_ble`). Bench checks and on-vehicle runs on the 1998 Escort SME-105 ECU passed (`10/10 VALID` Stage 1+2 + `8/8 VALID` evening warm-idle: `ALL`, `6/6 PID_SCAN_NEW`, `DMR_RAM1`, `0` lost RX bytes); repo source also adds `0x0110..0x0111` `IEGR` annotation and syncs `scripts/decode_live_pids.py` `BITMAP_1` bits `3`/`7`. Per-bit OEM meanings for `BITMAP_0/1` and `FMEM_FLAGS/2` remain unverified, and a timed `ALL` capture is still needed to observe clutch, gear, brake, and A/C+blower switches. See the [main README](../README.md) and [evidence summary](sme105-pid-scan-and-ad-map-2026-11-26.md). The 9 November 2026 rows below are historical. Old release reports document their own dates.
+**Current installed & verified pair (26 December 2026):** Android **`EscortScope 2.13.0`** (`versionCode 47`) and ESP32 BLE firmware **`v40`** (`esp32dev_ble`), verified on a **1998 European Ford Escort Mk6 1.6 16v Zetec-E (`EEC-IV SME-105` / `97AB-12A650-KA`)**.
 
-| Area | Status | Verification boundary |
-| --- | --- | --- |
-| Native Android application | **v2.3.3 / build 36 installed in place (26 Nov 2026)** | Verified cert match + `adb install -r` on Samsung Galaxy A52s; `179+` IndexedDB recordings retained; `18/18 VALID` car runs across Stage 1+2 and evening idle. Post-session decoder source adds `0x0110` `IEGR` label (`installed APK remains 2.3.3 / 36`). |
-| ESP32 firmware (`esp32dev_ble`) | **v34 BLE vehicle-tested (`8/8 VALID`, 26 Nov 2026)** | Bench checks (`fw=34`, `TX2_BENCH`, `LISTEN_9600`) and on-car `ALL`, `6/6 PID_SCAN_NEW`, `DMR_RAM1` passed (`0` lost bytes), proving 50/52 new PIDs are static and isolating `0x1C` & `0x2C`. Wi-Fi `esp32dev` compiled cleanly. |
-| Direct ESP32 Hotspot | **Owner-reported bench PASS** | Phone paired to ESP32 without router; on isolated output demonstration, local LEDs lit; user accepted result |
-| One user-visible password | **Implemented** | WPA2 association plus internally PBKDF2-derived TCP `AUTH`; token UI removed |
-| Android/ESP32 long-term Wi-Fi stability | **Not separately certified** | No-internet Android Wi-Fi policy and session persistence need dedicated extended run evidence |
-| ECU diagnostic reads/actuator semantics | **Experimental, not verified by bench network test** | Hardware/polarity qualification and timestamped ECU response still needed |
-| Historical RAW captures | **Preserved** | Do not delete or rewrite; Android IndexedDB persistent |
-| Standalone Python localhost web GUI | **Retired from main** | Old, separate web server and launchers removed; native Android `app/` assets remain essential |
-| Python command-line tooling | **Maintained** | Capture/inspect/frame/decode/DTC commands and regression suites remain |
+| Area | Status | Notes / Verification |
+|---|---|---|
+| **Android App (`EscortScope 2.13.0` / build 47)** | **Installed & Verified** | Installed in-place (`adb install -r`, UID `10372`, all 211+ IndexedDB captures preserved). Two clean live modes (`ALL · 29 @ 5.6 Hz` & `SMART · 20 Hz`), Instrument Cluster with stabilized Smart Shift (`DSDRPM` neutral guard + hysteresis/dwell), 6 confirmed bit-flag cards with `0/1` charts, and Guided Switch & Sensor Test panel. |
+| **ESP32 Firmware (`v40`, `esp32dev_ble`)** | **Flashed & Verified** | Flashed app-only at `0x10000` (NVS preserved). `live_all_map.h` upgraded to 29 active channels (10 dead/auto channels removed; 16 key diagnostic PIDs doubled to ~5.6 Hz). `RX_SILENCE` (`fault=19`) is rearmable via `RESET_IDLE`; idle TCP drops do not increment `transport_lost`. |
+| **BLE Transport (NimBLE NUS)** | **Primary Vehicle Profile** | Active on-vehicle transport with `AUTH OK`, `TX2_BENCH`, `TX_PAD` (`evidence=2`), `RXB` batching, and non-fatal diagnostic journal backpressure handling. |
+| **Direct Wi-Fi SoftAP (`esp32dev`)** | **Separate Build Profile** | Compiles cleanly (`SME105-DIRECT-2BF8`, `10.77.13.1:8765`, WPA2 + derived `AUTH`, 30 s retained-session resume). Not concurrent with BLE in one image. |
+| **SME-105 Bit & Switch Mapping** | **Field-Tested (26 Dec 2026)** | 6 bit flags promoted to live cards (`Fuel pump`, `Canister purge`, `Power steering`, `Decel / Overrun`, `MAF fallback`, `IAT fallback`). Timed switch capture confirmed no clutch/brake/gear switch on `INDS`/`BITMAP_0 b6` and proved A/C wiring currently bypasses the PCM. `BITMAP_0 b9` confirmed as 4.0 s high-RPM (`>= 3500 RPM`) latch. |
+| **255-PID Sweep & A/D RAM Map** | **Completed (26 Nov 2026)** | Full `0x01..0xFF` scan + `DMR_RAM1` mapped all 9 active 10-bit A/D pairs and isolated `0x1C` and `0x2C` as the only two dynamic extra PIDs ([report](sme105-pid-scan-and-ad-map-2026-11-26.md)). |
+| **Python CLI & Host Verification** | **Maintained** | Offline DCL/DMR decoders, C++ native map-parity proof, and regression suites (`src/ford_dcl/`, `scripts/`, `tests/`). |
+| **KiCad PCB R0 / R1** | **Review-Only Concept** | Editable schematics/layouts in `hardware/`; not fabricated or vehicle-qualified. |
 
-## Verification snapshot
+## Verification Snapshot (`2.13.0` + `fw=40`)
 
-- JavaScript offline/mobile/transport tests: **273 pass, 3 skipped** in the current November 9 checkout; no failures. Repeat after changes.
-- Python suite before retiring the old GUI: **312 pass, 10 skipped**. After GUI removal and fixture separation: **297 pass, 10 skipped** locally in current-tree verification; clean checkout runs **293 pass, 14 skipped**, all with zero failures.
-- Android Gradle JVM unit tests and `assembleDebug`: **PASS**; 105 APK web assets byte-identical to the source at acceptance.
-- PlatformIO Wi-Fi build: **PASS**; physical USB v29 flash/verify **PASS**.
-- No vehicle ECU operation was authorized or needed for the Wi-Fi bench acceptance.
+- **JavaScript test suite (`npm test`):** **424 pass, 0 fail** (9 private-capture skipped).
+- **Python test suite (`unittest`):** **341 pass, 0 fail** (2 skipped), including native C++ `g++` proof that `live_all_map.h == app/js/pids.js == scripts/decode_live_pids.py`.
+- **Android Gradle (`testDebugUnitTest assembleDebug`):** **BUILD SUCCESSFUL**; signing cert SHA-256 verified.
+- **PlatformIO (`esp32dev_ble`):** **SUCCESS** (`1,083,849` bytes); flashed to `/dev/ttyUSB0` @ `0x10000` and verified live `STATUS ... DE=LOW fault=0 profile=BLE fw=40`.
 
-## Remaining validation
+## Open Items
 
-1. Capture sustained direct-AP stability and disconnect/reconnect safety in a documented bench run; Android may classify this as a no-Internet network.
-2. Verify exact MAX487 electrical levels, protection, polarity, ground and vehicle connector before any car DCL session.
-3. Validate each experimental request/response profile on this precise SME105 ECU, keeping raw events and operator actions; never infer support from another Ford EEC-IV revision.
-4. Promote sensor units/formulas, DTC interpretations and memory offsets only after repeatable evidence.
+1. Reconnect vehicle A/C request circuit to the PCM and verify `BITMAP_1` bit 2/3 + `BITMAP_0` bit 11 (`WAC`) + `DSDRPM` idle-up via Guided Switch Test.
+2. Replace/repair upstream 4-wire Zirconia oxygen sensor (`DTC 172`) and verify `IEGO1` switching, `BITMAP_1` bit 0 (`Closed Loop`), and clearing of `FMEM_FLAGS` bit 1.
+3. Optionally investigate `PID 0x1C` (10-bit supply voltage candidate) and `PID 0x2C` in a future diagnostic profile.

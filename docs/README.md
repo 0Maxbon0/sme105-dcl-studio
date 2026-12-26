@@ -1,51 +1,36 @@
-# Documentation index
+# Documentation Index
 
-Start here rather than reading the complete dated experiment history in
-alphabetical order. The project's **current local source** is Android
-`2.3.0` (build 33), ESP32 firmware v32. Hardware flash and app install are
-pending. The installed v2.2.1 / firmware v30 pair is historical. Verify the
-versions in code
-and read [release/validation limits](ENGINEERING_BRIEF.md).
+Start here for the current **`EscortScope 2.13.0` (Android `versionCode 47`)** + **ESP32 BLE Firmware `v40`** platform.
 
-## Start with these guides
+## Core Guides
 
-| Read | For |
-| --- | --- |
-| [Engineering brief](ENGINEERING_BRIEF.md) | What was built, why it exists, evidence boundaries and remaining work |
-| [Architecture](ARCHITECTURE.md) | Android ↔ native plug-in ↔ ESP32 ↔ DCL layers, session and data flows |
-| [Hardware guide](HARDWARE_GUIDE.md) | Existing ESP32/MAX487/level shifting, GPIO, connector caveats and proposed PCB |
-| [Code walkthrough](CODE_WALKTHROUGH.md) | JavaScript, native Android, C++ firmware, Python tooling, runtime state |
-| [Developer setup](DEVELOPER_SETUP.md) | Reproducible compile-only build and test instructions |
-| [Publication checklist](PUBLICATION_CHECKLIST.md) | GitHub/LinkedIn review, secrets, release artifacts, hardware claims |
-| [LinkedIn draft](LINKEDIN_SHOWCASE.md) | English/Arabic wording and suggested evidence-safe visual assets |
-| [Branding and release notes](BRANDING_RELEASE.md) | Product identity, Basita assets, Android data continuity and release validation |
+| Document | Contents |
+|---|---|
+| [Main README](../README.md) | Project overview, screenshots, architecture & wiring diagrams, firmware `v40` modes, and quick start |
+| [Architecture](ARCHITECTURE.md) | Layered system design, session sequence diagram, CART 45-slot refresh budget, and trust boundaries |
+| [Hardware & Wiring Guide](HARDWARE_GUIDE.md) | Assembled ESP32 + BSS138 + MAX487 BOM, exact pin-to-pin wiring diagram, DLC pinout, and PCB R1 concept |
+| [Firmware v40 Reference](../firmware/sme105_usb_bridge/README.md) | ESP32 bridge protocol, BLE/Wi-Fi profiles, `ALL` (29 ch · 5.6 Hz) & `SMART` (20 Hz) maps, safety gates |
+| [Code Walkthrough](CODE_WALKTHROUGH.md) | JavaScript, native Android, C++ firmware, and Python module map |
+| [Developer Setup](DEVELOPER_SETUP.md) | Local build, test, Capacitor sync, and PlatformIO instructions |
+| [Wiring Safety](wiring-safety.md) | Electrical isolation, DE pull-down, and bench-before-vehicle safety rules |
+| [Branding & Release Notes](BRANDING_RELEASE.md) | EscortScope / Basita identity, asset provenance, and Android continuity |
 
-## Working-level technical references
+## Vehicle Research & Evidence Reports
 
-- [Direct Wi-Fi architecture and setup](wifi_bridge_architecture_and_setup.md)
-- [Wi-Fi, BLE stability and RF analysis](wifi_ble_stability_and_rf_report.md)
-- [Firmware description](../firmware/sme105_usb_bridge/README.md)
-- [Android source notes and durable capture format](../app/README.md)
-- [Galaxy A52s connection, live timing and later vehicle captures (3 December 2026)](sme105-phone-investigation-2026-12-03.md)
-- [Vehicle findings, recording inventory and upgrade plan (27 November 2026)](sme105-vehicle-audit-2026-11-27.md)
-- [Protocol and interpretation notes](protocol-notes.md)
-- [Candidate command discovery](SME105-DCL-command-discovery-2026-11-07.md)
-- [DCL framing research](SME105-DCL-protocol-structure-analysis-2026-11-07.md)
-- [Experiment and safety plan](sme105-dcl-experiment-plan-2026-11-07.md)
-- [External source index](REFERENCES.md)
-- [Wiring safety](wiring-safety.md)
+| Document | Scope |
+|---|---|
+| [255-PID Discovery & 10-bit A/D RAM Map (26 Nov 2026)](sme105-pid-scan-and-ad-map-2026-11-26.md) | Complete `0x01..0xFF` sweep (73 non-zero, 2 dynamic extras `0x1C` & `0x2C`) and `DMR_RAM1` correlation |
+| [Vehicle Audit & Hanging-Idle Analysis (27 Nov 2026)](sme105-vehicle-audit-2026-11-27.md) | 1.6M-row archive audit, hanging-idle trace, `IEGO1` / `DTC 172` oxygen findings, workshop test plan |
+| [Field Investigation (3 Dec 2026)](sme105-phone-investigation-2026-12-03.md) | Handset latency, BLE recovery, and unlabeled bit follow-up |
+| [Instrument Cluster & Smart Shift Notes](escortscope-2.6.0-instruments.md) | Instrument cluster UI, background session handling, and shift advisor design |
+| [DCL Command Discovery (7 Nov 2026)](SME105-DCL-command-discovery-2026-11-07.md) | Candidate DCL opcodes, mode framing, and parity rules |
+| [Protocol Notes](protocol-notes.md) & [References](REFERENCES.md) | Ford `LHBH1` citations, community DCL references, and scaling sources |
 
-## Historical evidence and decisions
+## Supporting Technical Docs
 
-Older dated files (Wi-Fi v7, bridge v9, Android v1.8.7/1.8.9,
-capture analyses, previous handoffs and experiments) are kept in
-`docs/` and `docs/archive/` as **historical provenance**, not
-instructions for the latest active firmware. Use the current
-architecture/setup guide instead of following obsolete provisioning
-commands. Original private RAW captures are not part of the public
-documentation.
-
-The KiCad work has its own [hardware index](../hardware/README.md).
-**R0 and R1 are not manufactured or vehicle-qualified.** There is
-no default instruction here to flash firmware, transmit commands to
-the ECU or clear/reset any stored capture data.
+- [Engineering Brief](ENGINEERING_BRIEF.md)
+- [Implementation Status](implementation-status.md)
+- [Direct Wi-Fi Architecture & Setup](wifi_bridge_architecture_and_setup.md)
+- [Wi-Fi / BLE Stability & RF Report](wifi_ble_stability_and_rf_report.md)
+- [Android App Notes](../app/README.md)
+- [KiCad PCB Workspace](../hardware/README.md) *(review-only concepts, not fabricated)*

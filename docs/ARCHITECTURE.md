@@ -1,122 +1,103 @@
-# System architecture
+# System Architecture
 
-This page describes the **current local source layout**, rather than
-guaranteeing that every feature has been physically validated.
-See [code walkthrough](CODE_WALKTHROUGH.md) for implementation entry points.
+This document describes the current **`EscortScope 2.13.0` (Android)** + **ESP32 Bridge Firmware `v40`** architecture, transport boundaries, safety gates, and data lifecycle. See [Code Walkthrough](CODE_WALKTHROUGH.md) for file-level entry points.
 
-## Layers and boundaries
+## Layered Architecture
 
-    +--------------------------------------------------------------+
-    | Android application: app/index.html, app/js/, app/styles.css |
-    |  UI / operation controller / parser / IndexedDB recordings   |
-    +-------------------------------+------------------------------+
-                                    |
-                        Capacitor native plugin calls
-                                    |
-    +-------------------------------v------------------------------+
-    | Android: WifiBridgePlugin + BridgeConnectionService          |
-    | local-only NetworkSpecifier / TCP socket / AUTH / heartbeat  |
-    | process-owned socket lifecycle, generation & epoch checks    |
-    +-------------------------------+------------------------------+
-                                    |
-                  WPA2 SoftAP + authenticated TCP lines
-                        10.77.13.1 : 8765, no router
-                                    |
-    +-------------------------------v------------------------------+
-    | ESP32 firmware: sme105_usb_bridge.ino                        |
-    | fixed commands / receive ISR / safety state machine          |
-    | 8,000-event telemetry ring / finite RESUME replay            |
-    +-------------------------------+------------------------------+
-                                    |
-                GPIO16 (RO), GPIO17 (DI), GPIO18 (DE)
-                                    |
-             MAX487 + voltage translation + bus protection
-                                    |
-                    Candidate Ford EEC-IV DCL interface
-              (not qualified by network/bench tests alone)
+```mermaid
+flowchart TB
+    subgraph AndroidApp["Android Application · EscortScope 2.13.0 (app/)"]
+        Views["Live Dashboard (ALL / SMART) · Instrument Cluster + Smart Shift\nConfirmed Flag Cards · Guided Switch Test · Faults · Engineering Lab"]
+        Ctrl["controller.js + cart.js + session.js\nOperation Gate · CART 41H/21H Decoder · TX_PAD Provenance"]
+        Store[("IndexedDB\neeciv-recordings (Raw + CSV chunks)\nsme105-diagnostics (Events & Warnings)")]
+        Views <--> Ctrl
+        Ctrl <--> Store
+    end
 
-The native Android app is built by Capacitor with `webDir: "app"`.
-The `app/` directory is the canonical UI, **not** an old website to delete.
-The retired Python localhost GUI does not replace it.
+    subgraph Native["Native Android Layer (android/)"]
+        Plug["BLE GATT (Capacitor Bluetooth LE) — Active Vehicle Profile\nWifiBridgePlugin (WPA2 SoftAP + TCP :8765) — Separate Build"]
+        Svc["BridgeConnectionService\nForeground Recording Protection · Reconnect & Lifecycle"]
+        Plug <--> Svc
+    end
 
-## Connect and recover
+    subgraph ESP32["ESP32 Bridge · Firmware v40 (firmware/sme105_usb_bridge/)"]
+        Proto["Command Allowlist & Safety State Machine\nTX2_BENCH · ARM/READ Gates · Rearmable Fault 19 (RX_SILENCE)"]
+        Ring["8,000-Event Raw Telemetry Ring\nRXB Compact Batching · 30 s Session Resume"]
+        Maps["Fixed 45-Slot PID Maps\nlive_all_map.h (ALL: 29 ch, 16 @ 5.6 Hz)\ndash_map.h (SMART: 29 ch, N/VS @ 20 Hz)"]
+        Proto <--> Ring
+        Proto <--> Maps
+    end
 
-1. The owner supplies an actual ESP32 SoftAP SSID and a WPA2 password.
-   Android stores the secret in Keystore-backed private storage.
-2. The plugin asks Android for the **local-only** Wi-Fi network, then opens
-   a TCP connection specifically bound to that network.
-3. A PBKDF2-derived `AUTH` value establishes an application-level session.
-   This uses the **same password** as the AP, not independent second-factor
-   authentication. The app requests `HELLO`, `PINS` and `STATUS`.
-4. A heartbeat (normally 2 s) and stale-link detection (6 s) detect
-   application-level loss. A lost owner socket invalidates queued writes;
-   it does not replay an uncertain ECU command.
-5. Firmware can retain session telemetry for up to **30 seconds** to support
-   explicit, validated `RESUME`. Android compares generation, boot/session
-   identities and native epochs before trusting reconnected data.
-6. If continuity cannot be demonstrated, the app marks loss or an
-   incomplete recording rather than silently stitching fabricated data.
+    subgraph Bus["Electrical Interface & Vehicle ECU"]
+        HW["GPIO16 (RO via BSS138) · GPIO17 (DI + Hardware Loopback Witness)\nGPIO18 (DE + 10kΩ Pull-Down) · MAX487 5V RS-485 (/RE→GND)"]
+        ECU["1998 Ford Escort Mk6 · EEC-IV SME-105 (97AB-12A650-KA)\n9600 baud 8N2 · DCL Pins 3 & 11"]
+        HW <--> ECU
+    end
 
-`esp32dev_ble` compiles an **alternative** NimBLE transport; the Wi-Fi
-and BLE profiles are not concurrent in one firmware image.
+    Ctrl <--> Plug
+    Plug <-->|"BLE NUS (Active) or Local TCP"| Proto
+    Proto <--> HW
+```
 
-## A diagnostic experiment
+> `app/` is the canonical Android WebView UI bundled via Capacitor (`webDir: "app"`).
 
-    User explicitly chooses a fixed experiment
-              |
-    controller validates operator/ECU-state prerequisites
-              |
-    recording created before transmit (metadata + timestamps)
-              |
-    firmware identity/status and physical safety gate checks
-              |
-    explicit bench proof + matching ARM/READ where required
-              |
-    bounded ECU request -> RX telemetry/events -> parser
-              |
-    raw data stored -> evidence-labeled interpretation -> export
+## Session & Capture Lifecycle
 
-For named active operations, driver enable `DE` must be LOW at idle,
-the pad witness and boot-local `TX2_BENCH` must pass, and the matching
-operator-armed request is time-bounded. These **software controls do not
-verify the vehicle-side wire polarity, ground path or transient protection**.
-No general arbitrary ECU-byte transmit API is provided.
+```mermaid
+sequenceDiagram
+    participant U as Operator
+    participant A as EscortScope 2.13.0
+    participant E as ESP32 Bridge (fw=40)
+    participant P as EEC-IV SME-105
 
-## Data ownership
+    U->>A: Connect (BLE or Wi-Fi)
+    A->>E: AUTH → HELLO → PINS → STATUS
+    E-->>A: fw=40 profile=BLE DE=LOW fault=0
+    Note over E,P: Zero bus transmission on connect or boot
 
-- The **firmware** owns electrical timing, bounded capture, hardware
-  shutdown on faults, monotonic telemetry sequence numbers and session
-  replay limits.
-- The **native Android layer** owns Wi-Fi association, TCP socket and
-  credential storage, queue invalidation and reconnect epoch arbitration.
-- The **JavaScript controller** owns user authorization, experiment flow,
-  parsing and UI presentation; it must never assume that a reconnect
-  reauthorizes active requests.
-- **IndexedDB** stores durable capture metadata plus ordered raw/CSV
-  chunks. Export creates an evidence archive containing raw records,
-  event chronology and checksum manifests.
-- **Python tooling** supplies independent offline inspection/CLI workflows;
-  it is not an alternate Android UI.
+    U->>A: Select ALL or SMART → Start & save
+    A->>A: Open IndexedDB capture + metadata
+    A->>E: TX2_BENCH (once per boot)
+    E-->>A: TX2_BENCH_END result=PASS
+    A->>E: ARM_ALL / ARM_SMART
+    E-->>A: EVENT read_armed valid_ms=15000
+    A->>E: READ_ALL / READ_SMART
+    E->>P: CART Mode 41H (45-slot map load) + GPIO17 TX_PAD witness
+    E-->>A: TX_PAD (4/4 verified) + EVENT live_pid_map verified=45
+    loop Every 22.5 ms frame (360 ms / 16-frame block)
+        P-->>E: Mode 21H PID words
+        E-->>A: RXB t_us=... seq_start=... data=... dt=...
+        A->>A: Decode CART → Update Live Cards / Cluster / IndexedDB
+    end
+    U->>A: Stop (or Ignition OFF → fault=19 RX_SILENCE)
+    E-->>A: END reason=15|19 DE=LOW ro_lost=0 uart_errors=0
+    Note over A,E: fault=19 is safely rearmable via RESET_IDLE for next scan
+```
 
-## Trust and verification
+## Live Modes & Refresh Budget (45 Slots / 360 ms)
 
-| Layer | Validates | Does not establish |
-| --- | --- | --- |
-| Wi-Fi/TCP AUTH | Authorized transport session | Permission to drive ECU |
-| `HELLO`/`PINS`/`STATUS` | Expected firmware identity / stated gates | Correct physical wiring |
-| Bench `TX2_BENCH` | GPIO and low-DE pad-test behavior | Automotive electrical compatibility |
-| RX parser and tests | Repeatable logic on known bytes | Real SME-105 engineering units |
-| IndexedDB/export | Stored evidence and reproducible analysis | Completeness beyond finite buffers |
-| KiCad ERC/DRC | CAD rule consistency | Assembled/fabricated/vehicle safety |
+Ford's CART protocol emits **16 frames × 22.5 ms = 360 ms** at 9600 baud. Frame `0` carries sync/control, leaving **45 assignable slots per block** (`125 readings/s`):
 
-Research confidence is tracked as **Observed**, **Reference**, **Inferred**,
-or **Unknown**. Vehicle-command capability is not inferred from the
-existence of a command catalogue entry.
+| Mode | Active Channels | Slot Allocation | Primary Use |
+|---|---|---|---|
+| **`ALL`** (`live_all_map.h`) | 29 (10 dead/auto channels removed in `v40`) | 16 key diagnostic PIDs × 2/block (`~180 ms` / `5.6 Hz`) + 13 slower PIDs × 1/block (`360 ms` / `2.8 Hz`) | Full diagnostics, O2/MAF/fuel analysis, Guided Switch Testing |
+| **`SMART`** (`dash_map.h`) | 29 (same active set) | `N` & `VS` × 7/block (`~51 ms` / `~20 Hz`), `ITP` & `LOAD` × 3/block (`~120 ms` / `8.3 Hz`), 25 others × 1/block (`360 ms`) | Driving, Instrument Cluster, stabilized Smart Shift advisor |
 
-## Related documentation
+## Derived Display Layer (Zero Raw Archive Mutation)
 
-[Wi-Fi architecture](wifi_bridge_architecture_and_setup.md) ·
-[Transport/recovery report](wifi_ble_stability_and_rf_report.md) ·
-[Recordings](../app/README.md) ·
-[Electrical safety](wiring-safety.md) ·
-[Protocol research](protocol-notes.md)
+- **Confirmed Bit Cards (`app/js/confirmed-bits.js`):** Pure display descriptors (`Fuel pump`, `Canister purge`, `Power steering`, `Decel / Overrun`, `MAF fallback`, `IAT fallback`) derived live and in offline replay from `BITMAP_0`, `BITMAP_1`, and `FMEM_FLAGS` without modifying ECU requests or CSV/raw archives.
+- **Smart Shift Stabilizer (`app/js/smart-shift.js`):** Combines `DSDRPM` rolling-idle neutral guard, EMA ratio smoothing, gear-ratio hysteresis, dwell gating, and RPM/speed deadbands so gear indicators remain rock-steady.
+- **Guided Switch & Sensor Test (`app/js/switch-test.js`):** Stamps non-invasive `EVENT switch_test` markers into the raw archive and computes lossless bit/numeric window diffs across every sample in the capture window.
+
+## Data Ownership & Trust Boundaries
+
+| Layer | Owns | Does Not Guarantee |
+|---|---|---|
+| **ESP32 Firmware (`v40`)** | Microsecond timing, `DE` hardware gate, `GPIO17` pad witness, 8,000-event ring, sequence numbers | Vehicle wiring polarity or sensor calibration |
+| **Native Android Layer** | BLE GATT / Wi-Fi SoftAP socket lifecycle, foreground service, secure Keystore credentials | Re-authorizing ECU transmit after disconnect |
+| **JS Controller & IndexedDB** | Operator confirmation, CART decoding, provenance checks, durable raw/CSV chunks, JSON/ZIP exports | Completeness beyond finite ring/disconnect windows |
+| **Python Tooling (`src/`, `scripts/`)** | Independent offline replay, C++ map-parity verification, bench CLI | Alternate mobile UI |
+
+## Related Documentation
+
+[Hardware & Wiring Guide](HARDWARE_GUIDE.md) · [Firmware v40 Reference](../firmware/sme105_usb_bridge/README.md) · [Code Walkthrough](CODE_WALKTHROUGH.md) · [Vehicle Findings](sme105-vehicle-audit-2026-11-27.md) · [Electrical Safety](wiring-safety.md)

@@ -1,115 +1,110 @@
-# Hardware and electrical interfaces
+# Hardware & Electrical Wiring Guide
 
-**Scope:** explain the research prototype actually used so far, distinguish
-it from proposed KiCad hardware, and document which electrical facts remain
-unverified. This is **not** a vehicle-wiring instruction or plug-and-play
-OBD-II adapter guide.
+This document details the **assembled ESP32 + MAX487 prototype** currently tested on the **1998 European Ford Escort Mk6 1.6 16v Zetec-E (`EEC-IV SME-105` / `97AB-12A650-KA`)**, alongside the unfabricated KiCad PCB R0/R1 concepts.
 
-## 1. Existing hand-wired experiment prototype
+> [!CAUTION]
+> **Electrical safety boundary:** ESP32 GPIOs are strictly **3.3 V** and are **not** 5 V tolerant. Always level-shift the 5 V `MAX487 RO` receive line, fit an external **10 kΩ pull-down resistor** on `DE`, and do **not** tap unfused OBD Pin 16 (`+12 V`) on a hand-wired prototype.
 
-| Component | Role | Confidence / note |
-| --- | --- | --- |
-| Classic ESP32 DevKit-class board (USB/UART, CP2102 reported) | Embedded timing, serial RX/TX, Wi-Fi SoftAP and separately built BLE | Working development-platform family; confirm exact board/module marking on current unit |
-| MAX487-based 5 V transceiver board | Candidate differential DCL receive/transmit interface | Manual `DE`/`/RE` pins; 5 V logic must not reach ESP32 GPIO untreated |
-| Four-channel logic-level converter / equivalent 5 V → 3.3 V RO conversion | Match MAX487 receiver output to ESP32 RX | Check direction, bandwidth, actual module and idle level |
-| External ~10 kΩ `DE` pull-down | Hold bus driver disabled across reset/boot | Required physical fail-safe, not just a firmware command |
-| USB data cable + separate regulated bench power | Power/program/debug without drawing from the car's OBD pin 16 | Suitable for isolated development only; check power-path and ground |
-| Diagnostic connector / test leads | Access candidate vehicle DCL conductors | Exact vehicle wiring, polarity, loading and isolation are **not established** by this document |
-| Phone with Android app | Operator UI, local link and capture storage | The tested Android device is not a validated automotive display |
+---
 
-The 5 V MAX487 device is **not** a 3.3 V-native ESP32 transceiver:
-the transceiver's `RO` output can exceed the ESP32's input rating.
-The `DI`/`DE` input-high behavior, RX translator and specific breakout
-board must all be checked against their actual datasheets.
+## 1. Active Vehicle Prototype — Bill of Materials
 
-### Firmware-side signal map
+| Component | Exact Part / Spec Used | Role |
+|---|---|---|
+| **MCU Board** | ESP32 DevKit (`ESP32-D0WD-V3` rev 3.1, 4 MB Flash, CP2102 USB-UART) | Runs `sme105_usb_bridge` firmware `v40` (`esp32dev_ble`), microsecond DCL timing, BLE GATT NUS transport, USB console |
+| **RS-485 Transceiver** | **MAX487** (5 V half-duplex differential transceiver with discrete `DE` & `/RE` pins) | Differential driver/receiver for Ford DCL bus (`9600 baud 8N2`). Auto-direction modules (e.g., `XY-K485`) are **not** suitable for active master TX |
+| **Level Shifter** | **BSS138 4-Channel Bidirectional Logic-Level Converter** (5 V ↔ 3.3 V) | Converts MAX487 `5 V RO` output safely down to `3.3 V` for `ESP32 GPIO16` |
+| **Fail-Safe Resistor** | **10 kΩ** external pull-down resistor (`DE` → `GND`) | Keeps `MAX487` driver physically disabled during power-up, reset, and brownout before firmware initializes |
+| **Power Supply** | Regulated **5 V USB** (laptop USB or dedicated 5 V power bank / isolated regulator) | Powers ESP32 `VIN`/USB and MAX487 `5 V` rail; keeps prototype isolated from raw 12 V automotive transients |
+| **Vehicle Connector** | 16-pin Ford OBD-style plug / shielded twisted-pair leads | Connects to DCL differential pair (**Pins 3 & 11**) and ground (**Pins 4/5**) |
+| **Host Device** | Android smartphone (`Samsung Galaxy A52s`, `EscortScope 2.13.0`) | Connects over BLE (`SME105-DCL`), displays live telemetry/cluster, archives raw + CSV captures in IndexedDB |
 
-| ESP32 | Direction | Current firmware use | Interface |
-| --- | --- | --- | --- |
-| GPIO16 | Input | DCL receive (`RO`) | MAX487 `RO` through verified 5 V → 3.3 V translation |
-| GPIO17 | Output + witness input | DCL transmit (`DI`), monitored at the physical pad | MAX487 `DI` |
-| GPIO18 | Output + pad witness | Differential driver enable (`DE`) | MAX487 `DE` + external 10 kΩ pull-down |
-| — | — | Receive-enable | MAX487 `/RE` tied LOW in the documented current bridge |
-| USB UART | Host service | Programming, STATUS and trusted maintenance | CP2102 / USB; distinct from the DCL bus |
+---
 
-The definitive implementation is
-[`sme105_usb_bridge.ino`](../firmware/sme105_usb_bridge/sme105_usb_bridge.ino);
-other experimental sketches in `firmware/` may use different GPIOs,
-framing or policies. Do **not** substitute their wiring for the active
-bridge.
+## 2. Exact Wiring Diagram & Pinout
 
-### Vehicle connector status
+```mermaid
+flowchart LR
+    subgraph ESP["ESP32 DevKit (CP2102 · 3.3V Logic)"]
+        G16["GPIO16 · UART1 RX"]
+        G17["GPIO17 · UART2 TX\n(+ internal UART2 RX pad witness)"]
+        G18["GPIO18 · DE Gate"]
+        V33["3.3V"]
+        V5["5V (USB VIN)"]
+        GND["GND"]
+    end
 
-The research target is a Ford EEC-IV SME-105 (`97AB-12A650-KA`), not a
-generic compliant OBD-II CAN reader. The observed connector positions
-discussed during research include **3 and 11 as candidate DCL pair**,
-**4/5 as grounds**, **7 as a distinct K-line candidate**, and **16 as
-nominal battery voltage**. Their precise application on the subject
-vehicle, the DCL A/B polarity, K-line availability and ground strategy
-must be independently verified from the vehicle-specific pinout and
-measurements. Do not wire from this table alone.
+    subgraph LVL["BSS138 Level Shifter"]
+        LV["LV = 3.3V · LV1"]
+        HV["HV = 5V · HV1"]
+    end
 
-In the current prototype, **do not use pin 16 as an unfused supply**;
-USB/separately protected bench power is the established boundary.
-`GPIO17` must not drive any vehicle line until a suitable electrical
-interface and procedure are specifically approved. `DE` is LOW by
-default and an isolated bench proof is a prerequisite to named
-operator-armed transactions; it is **not** authorization to connect
-an unqualified board to the car.
+    subgraph M487["MAX487 Transceiver (5V)"]
+        RO["RO (5V out)"]
+        DI["DI (in)"]
+        DE["DE (active HIGH)"]
+        RE["/RE (active LOW)"]
+        VCC["VCC (5V)"]
+        A["A (DCL +)"]
+        B["B (DCL −)"]
+    end
 
-See [wiring safety](wiring-safety.md) and
-[MAX487 bench quick start](max487-quickstart.md) for the preserved
-project-specific safety requirements.
+    subgraph PD["Fail-Safe"]
+        R10K["10 kΩ → GND"]
+    end
 
-## 2. Hardware evolution
+    subgraph DLC["1998 Escort Mk6 DLC Connector"]
+        P3["Pin 3 · DCL (+)"]
+        P11["Pin 11 · DCL (−)"]
+        P45["Pins 4 & 5 · GND"]
+        P7["Pin 7 · K-Line (not connected)"]
+        P16["Pin 16 · +12V (NOT tapped)"]
+    end
 
-| Iteration | What exists | Safe interpretation |
-| --- | --- | --- |
-| Early receive-only adapters (`XY-K485`, passive sketches) | Historical lab experiments | Autodirection is not an adequate deterministic active-master driver |
-| ESP32 DevKit + 5 V MAX487 | Hand-wired development bridge, local direct-link bench work | Network operation and isolated GPIO tests **do not** certify ECU electrical layer |
-| [PCB R0](../hardware/pcb-r0/README.md) | Editable KiCad research layout, 115 × 75 mm | Provisional first PCB design; no production or vehicle approval |
-| [PCB R1](../hardware/pcb-r1/README.md) | Editable four-layer review layout, 95 × 60 mm | Compact **proposal**; locally reviewed ERC/DRC, no assembled prototype |
+    RO --> HV --> LV --> G16
+    G17 --> DI
+    G18 --> DE
+    DE --- R10K
+    V33 --> LV
+    V5 --> HV
+    V5 --> VCC
+    GND --- RE
+    GND --- P45
+    A <--> P3
+    B <--> P11
+```
 
-### R1 conceptual power and signal flow
+### Firmware Signal Table (`sme105_usb_bridge.ino` v40)
 
-    Nominal OBD pin 16 (vehicle battery) -- F1 candidate fuse
-       -> reverse polarity + transient protection (unqualified)
-       -> LM5164-Q1 candidate 5 V regulator
-           -> MAX487 (5 V)
-           -> TPS62160 candidate 3.3 V regulator
-                -> ESP32-WROOM-32UE-N4 + Wi-Fi/BLE radio
+| ESP32 Pin | Direction | Firmware Function | Electrical Connection |
+|---|---|---|---|
+| **GPIO16** | Input | `UART1 RX` — receives all DCL bus traffic (`RO`) | `MAX487 RO` → `BSS138 HV1/LV1` → `GPIO16` |
+| **GPIO17** | Output + Input Witness | `UART2 TX` drives DCL words; ESP32 GPIO matrix simultaneously routes `GPIO17` to `UART2 RX` to verify every transmitted byte (`TX_PAD`) | `GPIO17` → `MAX487 DI` (`MAX487` accepts 3.3 V logic HIGH directly, `V_IH ≥ 2.0 V`) |
+| **GPIO18** | Output + Pad Witness | RMT-timed `DE` driver enable (pulses HIGH only during exact 2-byte word slots) | `GPIO18` → `MAX487 DE` + external **10 kΩ pull-down to GND** |
+| **GND** | Reference | Common logic & signal ground | Tied to `MAX487 /RE` (always receive-enabled), `MAX487 GND`, `BSS138 GND`, and DLC Pins `4/5` |
+| **USB UART** | Host Service | `115200 8N1` serial console for firmware flashing (`0x10000` only) and `STATUS` diagnostics | On-board CP2102 USB bridge |
 
-    Candidate DCL A/B -> DNP links -> MAX487 A/B
-    MAX487 RO -> 12 kΩ / 20 kΩ candidate divider -> GPIO16
-    GPIO17 -> DI; GPIO18 -> DE (+ pull-down); /RE -> LOW
+### 1998 Ford Escort Mk6 Diagnostic Connector Reference
 
-The R1 design explicitly keeps the candidate vehicle-side links
-`R13/R14/R15` **DNP (do not populate)**. Its six-pin J1 is a **placeholder
-header**, not a production-ready OBD male plug. R1 review BOM parts
-have provisional/unselected MPNs, including a proposed **1 A** input
-fuse: this is **not** a calculated, verified fuse recommendation for
-the live car. The 12 V input architecture is a **future proposal**,
-not permission to replace the present bench supply.
+| DLC Pin | Signal on Subject Vehicle | Prototype Connection |
+|---|---|---|
+| **Pin 3** | Ford DCL differential line (`+`) | Connected to `MAX487 A` (verify polarity with passive capture before TX) |
+| **Pin 11** | Ford DCL differential line (`−`) | Connected to `MAX487 B` |
+| **Pins 4 & 5** | Chassis / Signal Ground | Connected to prototype common `GND` |
+| **Pin 7** | ISO-9141 K-Line (separate bus) | **Not connected** (requires a dedicated K-Line transceiver; MAX487/BSS138 are unsuitable) |
+| **Pin 16** | Unfused Battery `+12 V` | **Not tapped** on hand-wired prototype |
 
-KiCad ERC/DRC passing verifies rule consistency, **not** surge
-survivability, RF performance, fabricated track tolerances, component
-selection, ECU safety, or even a successful power-up. Read
-[R1 review status](../hardware/pcb-r1/REVIEW_STATUS.md),
-[fabrication assumptions](../hardware/pcb-r1/FAB_PROFILE.md)
-and [review BOM](../hardware/pcb-r1/BOM_REVIEW_ONLY.csv) before
-describing R1 publicly.
+> **Termination note:** Do **not** blindly add a 120 Ω termination resistor across `A/B`; Ford's DCL bus already has ECU-side biasing/loading. Always validate passive RX before enabling any transmit profile.
 
-## 3. Mechanical and field-readiness gaps
+---
 
-- Confirm the specific ESP32 board, transceiver breakout, level translator,
-  cable and connector by photos and actual markings.
-- Establish vehicle-specific DCL pins, bias, termination, ground and A/B
-  polarity by independent electrical verification.
-- Design and test vehicle power/ESD/load-dump/cranking/reverse polarity
-  protection before allowing OBD-powered operation.
-- Select real orderable manufacturer part numbers, enclosure, antenna,
-  pigtail, mechanical clearances and production test points.
-- Test R1 first on current-limited isolated power with **no vehicle**.
-  Only then consider any separately authorized and supervised vehicle test.
+## 3. Hardware Evolution & Future KiCad PCB Concepts
 
-**Please do not treat this guide as a schematic or assembly authorization.**
+| Iteration | Status | Notes |
+|---|---|---|
+| Early passive adapters (`XY-K485`) | **Retired** | Auto-direction hardware cannot guarantee deterministic `DE` release |
+| **ESP32 DevKit + BSS138 + MAX487** | **Active & Vehicle-Tested** | Verified on 1998 Escort SME-105 (`fw=34..40`, 1.57M+ rows, `0` lost bytes) |
+| [`hardware/pcb-r0/`](../hardware/pcb-r0/README.md) | Review-only concept (`115 × 75 mm`) | First KiCad exploration layout; not fabricated |
+| [`hardware/pcb-r1/`](../hardware/pcb-r1/README.md) | Review-only concept (`95 × 60 mm`, 4-layer) | Compact future concept with provisional automotive protection (`LM5164-Q1` + `TPS62160` + `ESP32-WROOM-32UE`, `R13/R14/R15` DNP); **not fabricated or vehicle-qualified** |
+
+See [Wiring Safety](wiring-safety.md), [MAX487 Quick Start](max487-quickstart.md), and [R1 Review Status](../hardware/pcb-r1/REVIEW_STATUS.md).

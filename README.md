@@ -1,175 +1,241 @@
-# EscortScope — Ford Escort diagnostics by Basita
-
-[Android 2.6.0 instrument cluster and background connection notes](docs/escortscope-2.6.0-instruments.md) · Local candidate, pending phone and vehicle verification.
+# EscortScope — Ford Escort EEC-IV Diagnostics by Basita
 
 [![Source tests](https://github.com/0Maxbon0/sme105-dcl-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/0Maxbon0/sme105-dcl-studio/actions/workflows/ci.yml)
 
-**An independent Android + ESP32 research platform for exploring legacy Ford EEC-IV diagnostics—carefully, reproducibly, and with raw evidence.**
+**An independent Android + ESP32 diagnostic and telemetry platform for the 1998 European Ford Escort Mk6 1.6 16v Zetec-E (`EEC-IV SME-105` / `97AB-12A650-KA`, iB5 5-speed manual) over Ford's proprietary DCL (Data Communications Link) bus.**
 
-Built around a **1998 European Ford Escort 1.6 Zetec-E** and an **EEC-IV SME-105** PCM (engineering number `97AB-12A650-KA`). The methodology, transport engineering and test tooling are intended to be useful beyond this particular vehicle.
+**Current verified release:** Android **`EscortScope 2.13.0`** (`versionCode 47`) · ESP32 BLE Firmware **`v40`** (`esp32dev_ble`)
 
-**[Engineering brief](docs/ENGINEERING_BRIEF.md)** · [Architecture](docs/ARCHITECTURE.md) · [Hardware and components](docs/HARDWARE_GUIDE.md) · [How the code works](docs/CODE_WALKTHROUGH.md) · [Quick start](#get-started-without-a-vehicle) · [Documentation index](docs/README.md)
+[Architecture](docs/ARCHITECTURE.md) · [Hardware & Wiring](docs/HARDWARE_GUIDE.md) · [Firmware v40](firmware/sme105_usb_bridge/README.md) · [Code Walkthrough](docs/CODE_WALKTHROUGH.md) · [Vehicle Findings](docs/sme105-vehicle-audit-2026-11-27.md) · [Docs Index](docs/README.md)
 
 > [!IMPORTANT]
-> **Experimental engineering project—not a certified diagnostic tool.** Network and isolated bench demonstrations do not prove vehicle-bus electrical compatibility, ECU command acceptance, sensor identities, actuator safety or road-use readiness. Do not operate the app while driving. This project is independently developed and **is not affiliated with, endorsed by or supported by Ford Motor Company**.
+> **Independent engineering project — not a certified diagnostic tool.** Do not operate the app while driving. This project is independently developed and **is not affiliated with, endorsed by, or supported by Ford Motor Company**.
 
-## Why this project exists
+---
 
-Many older EEC-IV vehicles have limited support in modern diagnostic ecosystems. Command formats, PID meanings and ECU calibration details can vary. A plausible-looking value is not the same as a verified sensor reading.
+## Application Preview (`EscortScope 2.13.0`)
 
-EscortScope, developed by Basita, is an effort to build a transparent chain from **raw bytes → timestamped capture → reproducible parser → evidence-qualified interpretation**. Rather than treating reverse-engineering hypotheses as established manufacturer specifications, each finding is labeled *Observed*, *Reference*, *Inferred* or *Unknown*.
-
-**Identity:** an independent automotive product by Basita (بسيطة), with a steel-blue automotive action/vehicle identity, official Basita Canvas/Ink surfaces, Lagoon/Mineral selection colors, typography, spacing, controls, semantic colors and motion. See [identity and migration notes](docs/BRANDING_RELEASE.md).
-
-### What it demonstrates
-
-| Engineering area | Implemented work |
-| --- | --- |
-| **Embedded / real-time** | ESP32 UART bridge, MAX487 interface, time-bounded transmission gates, raw telemetry ring and bounded replay |
-| **Android / networking** | Native Capacitor application, local-only WPA2 SoftAP, authenticated TCP, heartbeat and reconnect lifecycle; separate BLE build |
-| **Data reliability** | IndexedDB raw archive, sequence-aware RX/RXB, duplicate suppression, inclusive loss reporting and crash recovery |
-| **Protocol research** | Ford EEC-IV DCL experiments, Python capture tools, host simulation, and testable candidate sensor conversions |
-| **Testing / engineering discipline** | Node.js, Python, JVM and PlatformIO checks, safety invariants and documented hardware-vs-simulation boundaries |
-
-## Application preview
+<p align="center">
+  <img src="artifacts/screenshots/escortscope-cluster-landscape.png" width="760" alt="EscortScope 2.13.0 Instrument Cluster with Smart Shift in landscape mode">
+</p>
+<p align="center"><sub><b>Instrument Cluster + Smart Shift</b> — live tachometer, speedometer, gear estimator with rolling-idle neutral guard, shift bar, coolant, supply voltage, and engine load</sub></p>
 
 <table>
   <tr>
-    <td align="center"><img src="artifacts/screenshots/live-360dp-light.png" width="240" alt="Historical screenshot of the earlier SME105 DCL Studio live telemetry interface"></td>
-    <td align="center"><img src="artifacts/screenshots/live-replay-412dp-light.png" width="240" alt="Historical screenshot of the earlier SME105 DCL Studio recording/replay interface"></td>
+    <td align="center"><img src="artifacts/screenshots/escortscope-live-dashboard.png" width="230" alt="EscortScope 2.13.0 Live diagnostics mode selector (ALL 5.6 Hz vs SMART 20 Hz) and saved recordings"></td>
+    <td align="center"><img src="artifacts/screenshots/escortscope-confirmed-flags.png" width="230" alt="EscortScope 2.13.0 confirmed SME-105 bit-flag cards"></td>
+    <td align="center"><img src="artifacts/screenshots/escortscope-faults.png" width="230" alt="EscortScope 2.13.0 Faults and Self-Tests view"></td>
   </tr>
-  <tr><td align="center"><sub>Live telemetry view</sub></td><td align="center"><sub>Captured-data replay view</sub></td></tr>
+  <tr>
+    <td align="center"><sub><b>Live Modes</b><br>ALL (29 ch · 5.6 Hz) &amp; SMART (20 Hz)</sub></td>
+    <td align="center"><sub><b>Confirmed Flag Cards</b><br>Fuel Pump, CANP, PSP, Decel, FMEM</sub></td>
+    <td align="center"><sub><b>Faults &amp; Self-Tests</b><br>0E / A4 Stored Codes, KOEO, KOER</sub></td>
+  </tr>
 </table>
 
-*These are historical application screenshots, not a claim that the latest build or every displayed sensor mapping has been validated on a vehicle.*
+---
 
-## Current engineering status
+## System Architecture
 
-**Current installed pair (26 November 2026):** Android **v2.3.3** (build **36**) and ESP32 firmware **v34** (`esp32dev_ble`). EscortScope 2.3.3 + firmware v34 add read-only `PID_SCAN_NEW` (variant `42`, 52 newly discovered non-zero PIDs across frames `1..13`), fix the `app/js/frame-inspector.js` false `00 00` CART sync split (recovering all 60 PIDs / 16 non-zero on `PID_SCAN_4` and 73 total / 52 new non-zero PIDs across `0x01..0xFF`), label SME-105 10-bit 8061 A/D RAM pairs (`0x0108..0x0119`: `IOCC`, `IVCAL`, `IECT`, `IACT`, `IEGR` added in repo source, `INDS`, `IEGO1`, `0x1C`, `ITP`; `scripts/decode_live_pids.py` also synced to `BITMAP_1` bits `3`/`7`), and wrap inspector tables in `.table-scroll` ([evidence summary](docs/sme105-pid-scan-and-ad-map-2026-11-26.md)). **Both Stage 1+2 (`10/10 VALID`) and evening warm-idle/running (`8/8 VALID` on v34 BLE: `ALL`, `6/6 PID_SCAN_NEW`, and `DMR_RAM1`) succeeded on the 1998 Escort SME-105 ECU on 26 November 2026 with `0` lost RX bytes.** Across all 6 running `PID_SCAN_NEW` tests, **50 of the 52 extra PIDs remained identical constants** while only **`PID 0x1C`** (`0x0116..0x0117`: `619–630` KOEO → `650–692` running, stepping down under electrical load) and **`PID 0x2C`** (`2048` off → `1984 / 2000 / 2016 / 2032` running) proved dynamic. Earlier bench flash (`fw=34`), Phone BLE E2E (`AUTH OK`, `TX2_BENCH`, `LISTEN_9600`, `179` retained IndexedDB recordings, `0` exceptions) also passed; per-bit OEM definitions for `BITMAP_0/1` and `FMEM_FLAGS/2` remain unverified, and a single timed `ALL` capture is still needed to test clutch, gear, brake, and A/C+blower switches directly.
+```mermaid
+flowchart LR
+    subgraph Phone["Android Phone (EscortScope 2.13.0 · Capacitor)"]
+        UI["WebView UI & Instrument Cluster\nALL (5.6 Hz) · SMART (20 Hz)\nConfirmed Flag Cards · Switch Test"]
+        DB[("IndexedDB Archive\nRaw RX/RXB + CSV Chunks\nDiagnostic Journal")]
+        TR["Native Transport\nBLE (NimBLE NUS — Active)\nor Direct Wi-Fi SoftAP"]
+        UI <--> DB
+        UI <--> TR
+    end
 
-**Previous installed pair (historical, 26 November 2026):** Android **v2.3.2** (build **35**) / **v33**, preceded by **v2.3.1** (build **34**) / **v32** and **v2.2.1** (build **31**) / **v30**. EscortScope installs in place on a Samsung Galaxy A52s with package identity and saved recordings retained.
+    subgraph Bridge["ESP32 Bridge (Firmware v40 · CP2102 DevKit)"]
+        FW["sme105_usb_bridge.ino\n8,000-event Telemetry Ring\n30 s Session Resume · TX_PAD Witness\nRearmable Fault 19 (RX_SILENCE)"]
+        UART["UART1 RX (GPIO16)\nUART2 TX + Pad Loopback (GPIO17)\nDE Hardware Gate (GPIO18 + 10kΩ PD)"]
+        FW <--> UART
+    end
 
-**Physical bridge validation:** v30 BLE was flashed and verified by USB. With the ECU disconnected, the phone completed TX2 self-test and reached the initial DCL transmission. The former v29 BLE output reservation could never fit in its 4 KiB queue. v30 reserves a bounded report in an 8 KiB queue without bypassing electrical safety gates. Vehicle ECU response remains unverified.
+    subgraph Interface["Electrical Interface (5V RS-485)"]
+        LVL["BSS138 4-ch Level Shifter\n5V RO → 3.3V GPIO16"]
+        MAX["MAX487 Transceiver (5V)\n/RE tied to GND\nDE ← GPIO18 · DI ← GPIO17"]
+        UART <--> LVL
+        LVL <--> MAX
+    end
 
-**Software checks:** see the [current release notes](docs/BRANDING_RELEASE.md), [developer setup](docs/DEVELOPER_SETUP.md) and [GitHub Actions CI](.github/workflows/ci.yml). Both ESP32 profiles compiled; Android debug assembly and in-place installation passed. The earlier November 9 Wi-Fi demonstration and November 11 recovery verification remain historical observations, not current on-vehicle acceptance.
+    subgraph Car["1998 Ford Escort Mk6 1.6 16v Zetec-E"]
+        ECU["EEC-IV SME-105 PCM\n97AB-12A650-KA (Intel 8061)\nDCL Pins 3 & 11 · 9600 baud 8N2\nCART Mode 41H → 21H"]
+        MAX <-->|"Differential A / B\n(Half-Duplex)"| ECU
+    end
 
-| Capability | Evidence level / limitation |
-| --- | --- |
-| Direct Android ↔ ESP32 Wi-Fi | **Bench demonstrated** on 9 November 2026; no router or Internet required |
-| Live Data reconnect/resume | **Host-tested**; hardware RF/thermal soak and on-vehicle behavior not yet established for the new implementation |
-| Recovery grace | Up to **30 s** to reconnect; not a promise of 30 s lossless telemetry |
-| Telemetry history | **8,000 × 5 bytes** of raw events; ~8.3 s at a continuous 960-byte/s stream, longer at lower rates |
-| EEC-IV commands, sensors and scaling | **Research in progress**; target-ECU mappings require independent confirmation |
-| High-idle / VSS investigation | [Diagnostic hypotheses and validation limits](docs/high-idle-diagnosis.md), **not a confirmed ECU defect** |
-
-A dated [physical direct-link bench report](docs/releases/2026-11-09-direct-softap-bench.md) documents the previously observed bridge connection. It must not be mistaken for field validation of the subsequent November 11 recovery changes.
-
-## Architecture
-
-```text
-Android app (Capacitor / JavaScript / IndexedDB)
-    │ Native Android Wi-Fi NetworkSpecifier + WPA2
-    │ Local-only TCP :8765, session authentication
-    ▼
-ESP32 SoftAP (10.77.13.1 / default SSID: SME105-DIRECT-2BF8)
-    │ Wi-Fi and BLE are separate firmware profiles
-    │ Heartbeat, 30 s retained-session grace, bounded RX replay
-    ▼
-ESP32 EEC-IV DCL bridge firmware (PlatformIO, v34 BLE vehicle-tested)
-    │ USB serial for trusted provisioning and bench diagnostics
-    │ Explicit per-boot TX2_BENCH + ARM/READ gates
-    ▼
-MAX487 electrical interface → vehicle DCL bus
-    ONLY after separate electrical and procedural qualification
+    TR <-->|"BLE GATT NUS (Active)\nor WPA2 SoftAP 10.77.13.1:8765"| FW
 ```
 
-Network authentication uses an owner-entered WPA2 passphrase and its SSID-bound PBKDF2-derived session token. This is **one shared secret**, not two independent authentication factors. On Android, private credential handling uses Keystore-backed storage. No vehicle transmission occurs merely because a device connects or reconnects.
+---
 
-See [full architecture](docs/ARCHITECTURE.md), [Wi-Fi setup](docs/wifi_bridge_architecture_and_setup.md), [wiring and electrical safety](docs/wiring-safety.md), [code walkthrough](docs/CODE_WALKTHROUGH.md), and [firmware overview](firmware/README.md).
+## Hardware & Wiring (Assembled Vehicle Prototype)
 
-## Hardware — assembled bridge vs. PCB concepts
+The active vehicle-tested bridge is a compact hand-wired interface built from standard off-the-shelf modules (separate from the unfabricated KiCad PCB R0/R1 concepts in [`hardware/`](hardware/)):
 
-The current research bridge uses an **ESP32 DevKit-class board**, **5 V MAX487 transceiver**, receive-line **5 V → 3.3 V translation**, hardware **DE pull-down**, and USB/separately protected bench power. This is different from the **KiCad PCB R0 and compact R1** designs. R1 is a 95 × 60 mm, four-layer **review-only design** with provisional automotive power protection, regulator choices and an ESP32-WROOM-32UE module. It has **not been fabricated or vehicle-qualified**.
+### Bill of Materials (Active Prototype)
 
-[Parts, GPIO map and connector caveats](docs/HARDWARE_GUIDE.md) · [KiCad design workspace](hardware/README.md) · [R1 review status](hardware/pcb-r1/REVIEW_STATUS.md)
+| # | Component | Purpose / Specification |
+|---|---|---|
+| 1 | **ESP32 DevKit** (`ESP32-D0WD-V3`, CP2102 USB-UART, 4 MB Flash) | Runs firmware `v40` (`esp32dev_ble`), microsecond DCL timing, CART frame framing, BLE GATT NUS transport, and USB provisioning |
+| 2 | **MAX487** 5 V RS-485 Half-Duplex Transceiver breakout | Interfaces ESP32 UART with Ford's differential DCL bus (manual `DE` / `/RE` control — **never** use auto-direction XY-K485 for active master TX) |
+| 3 | **BSS138 4-Channel Logic-Level Converter** (5 V ↔ 3.3 V) | Protects ESP32 `GPIO16` (`3.3 V` max) from MAX487 `5 V` `RO` output |
+| 4 | **10 kΩ External Pull-Down Resistor** on `DE` | Guarantees `MAX487 DE = LOW` (receive-only) during power-up, brownout, and ESP32 reset before firmware boots |
+| 5 | **5 V Regulated USB Power** (separate USB supply / phone power bank) | Powers ESP32 (`VIN`/`USB`) and MAX487 (`5 V`) without tapping unfused vehicle battery pin 16 |
+| 6 | **16-pin Ford OBD-style Diagnostic Connector / Test Leads** | Connects to Ford DCL differential pair (**Pins 3 & 11**) and Signal Ground (**Pins 4/5**) |
+
+### Exact Pin-to-Pin Wiring Map
+
+```mermaid
+flowchart LR
+    subgraph ESP["ESP32 DevKit (3.3V Logic)"]
+        G16["GPIO16 (UART1 RX)"]
+        G17["GPIO17 (UART2 TX + Pad Witness)"]
+        G18["GPIO18 (DE Control)"]
+        V33["3.3V"]
+        V5["5V / VIN"]
+        EGND["GND"]
+    end
+
+    subgraph SHIFTER["BSS138 Level Shifter"]
+        LV["LV (3.3V) / LV1"]
+        HV["HV (5V) / HV1"]
+    end
+
+    subgraph M487["MAX487 (5V RS-485)"]
+        RO["RO (5V out)"]
+        DI["DI (3.3V-compat in)"]
+        DE["DE + 10kΩ → GND"]
+        RE["/RE → GND (always RX)"]
+        AB["A / B (DCL Bus)"]
+    end
+
+    subgraph DLC["Ford Escort Mk6 DLC"]
+        P3["Pin 3 · DCL (+)"]
+        P11["Pin 11 · DCL (−)"]
+        P45["Pin 4/5 · GND"]
+        P7["Pin 7 · K-Line (unused)"]
+        P16["Pin 16 · +12V (NOT tapped)"]
+    end
+
+    RO --> HV --> LV --> G16
+    G17 --> DI
+    G18 --> DE
+    V33 --> LV
+    V5 --> HV
+    V5 --> M487
+    EGND --- RE
+    EGND --- P45
+    AB <--> P3
+    AB <--> P11
+```
+
+| ESP32 Pin | Signal | Connects To | Electrical Notes |
+|---|---|---|---|
+| **GPIO16** | `UART1 RX` | `MAX487 RO` via **BSS138 5 V → 3.3 V** | Never wire 5 V `RO` directly to ESP32 GPIO |
+| **GPIO17** | `UART2 TX` + `UART2 RX` (internal matrix loopback) | `MAX487 DI` | Hardware pad witness verifies every transmitted DCL word (`TX_PAD`) |
+| **GPIO18** | Driver Enable (`DE`) | `MAX487 DE` + **10 kΩ pull-down to GND** | Held `LOW` at idle/reset; RMT-timed transmit window only |
+| **GND** | Common Reference | `MAX487 /RE`, `MAX487 GND`, `BSS138 GND`, DLC Pins 4/5 | `/RE` tied LOW so receiver listens continuously (echo + ECU replies) |
+| **5 V / 3.3 V** | Supply Rails | `MAX487 VCC` (5 V), `BSS138 HV` (5 V) & `LV` (3.3 V) | Powered via regulated USB 5 V (Pin 16 battery is **not** tapped) |
+
+See [full Hardware & Wiring Guide](docs/HARDWARE_GUIDE.md), [Wiring Safety](docs/wiring-safety.md), and the future [KiCad PCB R1 Concept](hardware/pcb-r1/README.md) (unfabricated review-only layout):
 
 ![Compact KiCad R1 board top-view concept — not fabricated or qualified](hardware/pcb-r1/previews/r1-board-top.svg)
 
-*PCB visual is a design preview only. Passing ERC/DRC does not make a board safe to connect to an ECU.*
+---
 
-## Get started without a vehicle
+## Firmware `v40` & DCL Frame Architecture
 
-The fastest useful evaluation is **software-only**: clone the repository, execute parsers/tests and examine the source. **You do not need an ECU, car, connected ESP32 or private diagnostic captures** for the public baseline tests (capture-dependent tests may skip).
+Ford's EEC-IV CART (`DIAGMODE 41H → 21H`) runs at **9600 baud (8N2)** in fixed **16-frame blocks** (`22.5 ms/frame` → **`360 ms/block`**). Frame `0` is reserved for protocol control, leaving **15 frames × 3 slots = 45 assignable PID words per 360 ms** (**125 readings/second** total bus budget).
+
+Firmware **`v40`** (`esp32dev_ble` for BLE, `esp32dev` for Wi-Fi SoftAP) removes the 10 proven dead/automatic-gearbox channels (`BCSDC`, `EGRDC`, `ETVOCM`, `GR_CM`, `INDS`, `ITOT`, `MAP`, `MAP_FREQ`, `PDL`, `TV_PRES`) and exposes **two clean fixed-map live modes** with zero mid-session reload gaps:
+
+| Live Mode | Channels | Refresh Strategy (45 slots / 360 ms block) | Best For |
+|---|---|---|---|
+| **`ALL · 29 (5.6 Hz)`** | **29 active** | **16 key diagnostic sensors × 2/block (~180 ms / 5.6 Hz):** `N`, `VS`, `ITP`, `LOAD`, `MAF`, `IEGO1`, `FUELPW1`, `ISCDTY`, `SAFTOT`, `LAMBSE1`, `VBAT`, `DSDRPM`, `APT`, `BITMAP_0`, `BITMAP_1`, `FMEM_FLAGS` · **13 slower sensors × 1/block (360 ms / 2.8 Hz):** `ECT`, `ACT`, `IECT`, `IACT`, `BP`, `KAMRF1`, `RATCH`, `ATMR1`, `VSBAR`, `FMEM_FLAG2`, `IEGR`, `IOCC`, `IVCAL` | Balanced full diagnostics, fuel/O2/idle troubleshooting, Guided Switch Testing |
+| **`SMART · 20 Hz`** | **29 active** | **`N` (RPM) & `VS` (Speed) × 7/block (~51 ms / ~20 Hz)** · **`ITP` & `LOAD` × 3/block (~120 ms / 8.3 Hz)** · **25 remaining sensors × 1/block (360 ms / 2.8 Hz)** | Live Instrument Cluster, stabilized Smart Shift gear advisor, road logging |
+
+### Firmware `v40` Safety & Reliability Guarantees
+
+- **Zero auto-TX on boot/connect/reconnect:** `DE` stays `LOW` until operator arms an explicit named command (`TX2_BENCH` → `ARM_<MODE>` → `READ_<MODE>`).
+- **Hardware `TX_PAD` loopback witness (`evidence=2`):** Every transmitted word is verified directly off the physical `GPIO17` pad via UART2 RX; any mismatch latches `PAD_MISMATCH` immediately.
+- **Seamless consecutive scans (`v39+`):** `RX_SILENCE` (`fault=19`, e.g., when turning off ignition) is safely rearmable via `RESET_IDLE` without unplugging the ESP32; idle TCP drops no longer poison `transport_lost`; live inline **Reboot bridge** control is available when needed.
+- **8,000-event ring buffer & 30 s retained-session resume:** Compact `RXB` batching with monotonic sequence numbers (`seq_start`), duplicate suppression, and exact loss accounting.
+
+---
+
+## Verified SME-105 Vehicle Findings (`97AB-12A650-KA`)
+
+Across **1.57M+ historical vehicle rows**, a full **`0x01..0xFF` 255-PID sweep**, **`DMR_RAM1` 10-bit A/D dumps**, and **timestamped Guided Switch Tests**, EscortScope `2.13.0` promotes **6 verified bit flags** to first-class pinnable dashboard cards with `0/1` timeline charts:
+
+| Live Card | Source Bit | Observed States | Vehicle Verification |
+|---|---|---|---|
+| **Fuel pump** | `BITMAP_0` bit 7 (`0x080`) | `OFF` / `ON` | Proven on every crank: `0x800` KOEO → `0x880` running ([LHBH1](docs/REFERENCES.md) `FPM`) |
+| **Canister purge** | `BITMAP_0` bit 10 (`0x400`) | `OFF` / `ACTIVE` | Matches Ford `CANP_COM4` logic (`ATMR1`, `ECT >= 43°C`, `MAF >= 384`, `APT = 0`) |
+| **Power steering** | `BITMAP_1` bit 1 (`0x002`) | `IDLE` / `ACTIVE` | Stationary steering lock triggers `0x012` + immediate `ISCDTY` jump (`41% → 54%`) |
+| **Decel / Overrun** | `BITMAP_1` bit 5 (`0x020`) | `OFF` / `ACTIVE` | **98.1%+ match across 36,511 samples**: closed throttle (`APT = -1`) & `N >= ~1300 RPM` (clears `< 1250 RPM` or tip-in) |
+| **MAF fallback** | `FMEM_FLAGS` bit 3 (`0x08`) | `OK` / `FAULT` | Proven via physical MAF disconnect (`MAF = 23` → bit 3 set; reconnect → clear) |
+| **IAT fallback** | `FMEM_FLAGS` bit 5 (`0x20`) | `OK` / `FAULT` | Proven via physical IAT disconnect (`IACT = 948`, `ACT` snaps to `17.8°C` fallback) |
+
+**Additional confirmed findings on this vehicle:**
+- **`BITMAP_0` bit 9 (`0x200`):** Not the radiator fan (`0` across 1,456 samples at `93.3–96.7°C`); triggers for exactly **4.0 s (11 polls)** whenever warm `N >= 3500 RPM`.
+- **`INDS` (`0x2F`) & `BITMAP_0` bit 6:** Static `1023` / `0` across 45,535+ samples and timed clutch/brake/gear tests — no clutch, brake, or neutral switch wired to the PCM.
+- **Full `0x01..0xFF` sweep:** 50 of 52 extra non-zero PIDs are static constants; only `0x1C` (`0x0116..0x0117`) and `0x2C` are dynamic ([full scan report](docs/sme105-pid-scan-and-ad-map-2026-11-26.md)).
+
+---
+
+## Quick Start (Build & Test Without a Vehicle)
 
 ### Requirements
 
-- Node.js **22** and npm
-- Python **3.12+** for the documented development/test environment
-- Optional: JDK **21** and Android SDK for APK builds
-- Optional: PlatformIO and a compatible ESP32 board for firmware development
+- **Node.js 22+** and npm
+- **Python 3.12+**
+- Optional: **JDK 21 + Android SDK** (APK builds), **PlatformIO** (ESP32 firmware builds)
 
 ```bash
 git clone https://github.com/0Maxbon0/sme105-dcl-studio.git
-cd escort-sme105-diagnostic-lab
+cd sme105-dcl-studio
+
+# 1. Run JS test suite (424+ tests)
 npm ci
 npm test
-python -m pip install -e .
-PYTHONPATH=src python -m unittest discover -s tests -q
-```
 
-Optional **compile-only** checks (no device flash):
+# 2. Run Python test suite (341+ tests, including native C++ map-parity proof)
+python3 -m pip install -e .
+PYTHONPATH=src python3 -m unittest discover -s tests
 
-```bash
-python -m pip install -e '.[firmware]'
-python -m platformio run -d firmware/sme105_usb_bridge -e esp32dev
-python -m platformio run -d firmware/sme105_usb_bridge -e esp32dev_ble
-```
+# 3. Compile ESP32 firmware profiles (compile-only, no flash)
+python3 -m platformio run -d firmware/sme105_usb_bridge -e esp32dev_ble
+python3 -m platformio run -d firmware/sme105_usb_bridge -e esp32dev
 
-For Android development:
-
-```bash
+# 4. Sync Capacitor & build Android debug APK
 npm run android:sync
-cd android
-./gradlew :app:testDebugUnitTest :app:assembleDebug
+cd android && ./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
-On Windows, use `gradlew.bat`. The resulting *debug* APK is at `android/app/build/outputs/apk/debug/app-debug.apk`. This README does **not** recommend connecting to the vehicle or installing experimental firmware as a first test. Provisioning and rollback are described separately in [technical setup](docs/wifi_bridge_architecture_and_setup.md).
+> **Flash note (ESP32):** Always flash **only the app partition (`0x10000`)** so stored NVS credentials/pairing stay intact. On Android, install in-place with `adb install -r` to preserve all IndexedDB vehicle recordings.
 
-## Repository guide
+---
+
+## Repository Guide
 
 | Path | Purpose |
-| --- | --- |
-| [`app/`](app/) | Canonical Android WebView application and offline UI, **not** an obsolete website |
-| [`android/`](android/) | Native Android plugins, transport lifecycle and JVM tests |
-| [`firmware/sme105_usb_bridge/`](firmware/sme105_usb_bridge/) | ESP32 Wi-Fi/BLE builds, ring replay and hardware protection |
-| [`src/ford_dcl/`](src/ford_dcl/) | Python capture and offline inspection CLI |
-| [`tests/`](tests/) / [`app/tests/`](app/tests/) | Host, parser, transport and recovery regression suites |
-| [`docs/`](docs/) | Guided docs index, architecture, hardware, research references, experiment logs and safety |
-| [`hardware/`](hardware/) | Review-only editable KiCad PCB R0/R1 concepts, separate from the hand-wired prototype |
-| [`artifacts/`](artifacts/) | Dated visual/test artifacts, **not** an APK distribution channel |
-| [`captures/`](captures/) | Historical research evidence; treat raw samples as potentially sensitive |
+|---|---|
+| [`app/`](app/) | EscortScope web/Capacitor application (`index.html`, `js/`, `styles.css`, `cluster.css`, `sw.js`, unit tests) |
+| [`android/`](android/) | Native Android Capacitor shell, BLE/Wi-Fi transport plugins, foreground service, Gradle tests |
+| [`firmware/sme105_usb_bridge/`](firmware/sme105_usb_bridge/) | Active ESP32 bridge firmware (`v40`, BLE & Wi-Fi profiles, `live_all_map.h`, `dash_map.h`, `replay_batch.h`) |
+| [`src/ford_dcl/`](src/ford_dcl/) & [`scripts/`](scripts/) | Python offline DCL/DMR decoders, capture tools, and host verification utilities |
+| [`tests/`](tests/) & [`app/tests/`](app/tests/) | 765+ automated JS, Python, and C++ parity tests |
+| [`docs/`](docs/) | Architecture, hardware/wiring guide, protocol research, and dated vehicle audit reports |
+| [`hardware/`](hardware/) | Future review-only KiCad PCB R0/R1 concepts (not fabricated) |
+| [`artifacts/screenshots/`](artifacts/screenshots/) | Current EscortScope `2.13.0` UI previews |
+| [`captures/`](captures/) | Preserved reference binary/text captures used by regression tests |
 
-The retired Python localhost GUI is not the supported user interface. The Android app's canonical web assets live under `app/`.
+---
 
-## Research integrity and safety
+## Research Integrity, Security & License
 
-- **Observed** means an explicitly identified raw capture or witnessed bench/vehicle event; **Reference** means a cited external source; **Inferred** means a testable hypothesis; **Unknown** means unverified.
-- A recognized command frame is **not** proof that this ECU accepts the command. A decoded PID-like number is **not** proof of its engineering units.
-- There is no general arbitrary ECU-byte write API and no automatic transmit on boot, network connection or recovery. Named operations require safety gates and operator authorization. **Do not use this software as a driving aid or to deliberately reproduce an unsafe engine symptom.**
-- Do not publish vehicle-identifying information, passwords, Wi-Fi tokens, NVS dumps, phone backups or sensitive recordings. Existing historical captures are preserved; see [security](SECURITY.md) for responsible reporting.
-
-Explore the [protocol notes](docs/protocol-notes.md), [experiment plan](docs/sme105-dcl-experiment-plan-2026-11-07.md), [references](docs/REFERENCES.md) and [high-idle research](docs/high-idle-diagnosis.md).
-
-For an overview of code internals and safe local builds, read [code walkthrough](docs/CODE_WALKTHROUGH.md) and [developer setup](docs/DEVELOPER_SETUP.md). Before sharing the repository externally, use the [publication checklist](docs/PUBLICATION_CHECKLIST.md).
-
-## For Ford / technical reviewers
-
-The [two-page-style engineering brief](docs/ENGINEERING_BRIEF.md) summarizes the problem, implemented architecture, verification levels, unanswered questions and specific requests for historical EEC-IV documentation or calibration information. The project's intent is to improve maintainability and safe understanding of a legacy vehicle, **not** to imply access to or endorsement by Ford engineering.
-
-## Contributing, security and licensing
-
-Reports should include the exact ECU and firmware/app versions, transport mode, safety state, original capture identifier, clock settings, digest and reproduction steps. Keep identifying raw captures private. See the [wiring and electrical safety guide](docs/wiring-safety.md).
-
-Contributions to parsers, tests, documentation and evidence-based research are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) before sharing files or proposing active hardware experiments.
-
-**License status:** This repository is **publicly viewable but not currently open-source licensed**. Public access alone does not grant reuse, modification or redistribution rights. The maintainer must deliberately select and add a license before describing the code as open source.
+- Findings distinguish **Observed** (vehicle-captured evidence), **Reference** (Ford `LHBH1` / community docs), **Inferred**, and **Unknown**.
+- No secrets, Wi-Fi passphrases, tokens, BLE PINs, or personal phone backups are stored in Git. See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+- **License:** Publicly viewable repository; no open-source license has been granted yet.
